@@ -1,0 +1,13 @@
+# Keeps the actions' commit-SHA pins current. The add-on's own ecosystems
+# (base image, packages) are added with its code.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "chore(ci)"
+    groups:
+      actions:
+        patterns: ["*"]
