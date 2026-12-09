@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+echo "Installing dependencies..."
+# None yet: the add-on's code and its build come with the first feature PR.
+
+echo "Configuring git hooks..."
+git config core.hooksPath .hooks
+
+echo "Done."
