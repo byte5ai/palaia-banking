@@ -103,7 +103,9 @@ f) If a provider changes its terms so that the use is no longer allowed, its
 - **CoinMarketCap** (key; Basic plan free) [checked] The personal terms allow
   viewing, downloading and caching for one's own use. No redistribution, no
   sharing of the key, no commercial use, storage only as a cache. No AI clause
-  found. The public API without a key is [unchecked].
+  found. The public API without a key is [checked]: it falls under the
+  website's Terms of Use, so personal non-commercial use without storing the
+  data (details in docs/providers/coinmarketcap.md).
 - **Kraken, public market data** (no key) [checked] Permission is required only
   for "non-personal commercial use" of the public data (notice in the legacy
   API docs); personal use is free. Only pairs traded on Kraken.
