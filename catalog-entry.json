@@ -1,0 +1,55 @@
+{
+  "id": "palaia.finance",
+  "name": "Finance",
+  "one_liner": "Prices, history and indicators for stocks, ETFs, currencies and crypto, from market data services you choose, for all your AI apps.",
+  "kind": "container",
+  "source": {
+    "type": "image",
+    "value": "ghcr.io/byte5ai/palaia-finance:0.1.0"
+  },
+  "permissions": [
+    "network"
+  ],
+  "container": {
+    "port": 8940,
+    "path": "/mcp"
+  },
+  "config_schema": {
+    "type": "object",
+    "properties": {
+      "services": {
+        "type": "string",
+        "default": "frankfurter, openfigi, kraken",
+        "title": "Market data services",
+        "description": "The services the add-on asks, in this order, separated by commas. Without a key: frankfurter (ECB exchange rates), openfigi (find stocks and ETFs by name, ISIN or WKN), kraken (crypto prices and history). With a key, entered below: eodhd (stock and ETF prices and history), coinmarketcap (crypto prices), cointracking (your own CoinTracking portfolio)."
+      },
+      "eodhd_api_key": {
+        "type": "secret",
+        "title": "EODHD API key",
+        "description": "For the service eodhd. Personal use only: the data and results are for you alone, not for business purposes, and the key may not be shared. The free plan allows 20 calls a day, enough for a few quotes but not for a portfolio of a few dozen positions with history; paid plans start at 19.99 USD a month."
+      },
+      "coinmarketcap_api_key": {
+        "type": "secret",
+        "title": "CoinMarketCap API key",
+        "description": "For the service coinmarketcap. Personal use only: the data is for you alone, may not be passed on, and the key may not be shared. The free Basic plan allows 15,000 call credits a month (one per price) and 50 calls a minute, plenty for crypto prices."
+      },
+      "cointracking_api_key": {
+        "type": "secret",
+        "title": "CoinTracking API key",
+        "description": "For the service cointracking: reads your own CoinTracking portfolio. Needs the PRO plan or higher. CoinTracking allows 20 calls an hour (UNLIMITED: 60) and blocks the account above that; the add-on keeps to 20 an hour."
+      },
+      "cointracking_api_secret": {
+        "type": "secret",
+        "title": "CoinTracking API secret",
+        "description": "The secret that belongs to the CoinTracking API key."
+      },
+      "openfigi_api_key": {
+        "type": "secret",
+        "title": "OpenFIGI API key (optional)",
+        "description": "For the service openfigi; it works without a key. A free key raises the limits from 25 to 250 lookups and from 5 to 20 searches a minute."
+      }
+    }
+  },
+  "maintainer": "palaia",
+  "verified": true
+}
