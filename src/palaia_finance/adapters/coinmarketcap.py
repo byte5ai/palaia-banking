@@ -1,13 +1,17 @@
-"""CoinMarketCap latest crypto quotes (key; Basic plan is free).
+"""CoinMarketCap latest crypto quotes, with the owner's key or keyless.
 
 API: ``GET https://pro-api.coinmarketcap.com/v3/cryptocurrency/quotes/latest``
-with the key in ``X-CMC_PRO_API_KEY``. The v2 endpoint is deprecated. A symbol
+with the key in ``X-CMC_PRO_API_KEY`` (the free Basic plan includes it), or
+without a key under ``/public-api`` (same answers, one rate pool per IP
+address). The v2 endpoint is deprecated. A symbol
 request returns every coin that uses the symbol (``BTC`` returns Bitcoin and a
 dozen others), so the adapter picks the active coin with the best CoinMarketCap
 rank and says so when there was a choice.
 
-CoinMarketCap also offers a keyless public API with the same answers; its
-terms are not checked yet, so the add-on uses the keyed API only.
+Terms (docs/providers/coinmarketcap.md): with a key the personal API terms
+apply, which allow keeping the data as a cache; keyless the website's Terms of
+Use apply, which allow no storage beyond answering the request. Every result
+says which in ``metadata.extras.storage_allowed``.
 """
 
 from __future__ import annotations
@@ -18,35 +22,60 @@ from typing import Any, ClassVar
 from pydantic import ValidationError
 
 from ..models import CryptoQuote, CryptoQuoteRequest
-from .base import Adapter, AdapterError, Coverage, Credential, NotCovered, QuotaExceeded, Result
+from .base import (
+    Adapter,
+    AdapterError,
+    Coverage,
+    Credential,
+    NotCovered,
+    QuotaExceeded,
+    RateLimiter,
+    Result,
+)
 
 BASE = "https://pro-api.coinmarketcap.com"
-QUOTES = f"{BASE}/v3/cryptocurrency/quotes/latest"
+PUBLIC = f"{BASE}/public-api"
+PATH = "/v3/cryptocurrency/quotes/latest"
+QUOTES = f"{BASE}{PATH}"
+PUBLIC_QUOTES = f"{PUBLIC}{PATH}"
 KEY = "COINMARKETCAP_API_KEY"
+#: The add-on's own limit for the keyless pool; CoinMarketCap publishes none
+#: and its Terms of Use forbid excessive requests.
+KEYLESS_RATE = (20, 60.0)
+KEYED_RATE = (50, 60.0)
 
 
 class CoinMarketCap(Adapter):
     name: ClassVar[str] = "coinmarketcap"
     title: ClassVar[str] = "CoinMarketCap"
     credentials: ClassVar[tuple[Credential, ...]] = (
-        Credential(env=KEY, label="CoinMarketCap API key"),
+        Credential(env=KEY, label="CoinMarketCap API key (optional)", required=False),
     )
     notices: ClassVar[tuple[str, ...]] = (
-        "Market data: CoinMarketCap, under the API terms of the owner's own key; the data "
-        "may not be passed on to others, and the key may not be shared.",
+        "Market data: CoinMarketCap, for the owner's personal, non-commercial use; the data "
+        "may not be passed on to others. Without a key (public API) it may not be stored.",
     )
     coverage: ClassVar[Coverage] = Coverage(
         tools=("crypto_quote",),
         markets="Latest prices of coins and tokens listed on CoinMarketCap, in fiat or crypto.",
         instrument_types=("crypto",),
         limits=(
-            "Needs a CoinMarketCap API key. The free Basic plan allows 15,000 call credits per "
-            "month and 50 requests per minute; prices refresh every 60 seconds."
+            "Works without a key through CoinMarketCap's public API (the add-on keeps to 20 "
+            "calls a minute there; prices may not be stored). With a key: the free Basic plan "
+            "allows 15,000 call credits a month and 50 calls a minute. Prices refresh every "
+            "60 seconds."
         ),
     )
     terms_doc: ClassVar[str] = "docs/providers/coinmarketcap.md"
-    rate_limit: ClassVar[tuple[int, float] | None] = (50, 60.0)
+    rate_limit: ClassVar[tuple[int, float] | None] = KEYED_RATE
     cache_ttl: ClassVar[float | None] = 60.0
+
+    def __init__(self, env: dict[str, str], client: Any, **kwargs: Any) -> None:
+        keyless = not (env.get(KEY) or "").strip()
+        if keyless:
+            kwargs.setdefault("limiter", RateLimiter(*KEYLESS_RATE))
+        super().__init__(env, client, **kwargs)
+        self.keyless = keyless
 
     # -------------------------------------------------------- crypto_quote
 
@@ -54,13 +83,16 @@ class CoinMarketCap(Adapter):
         return {"symbol": request.coin.upper(), "convert": request.vs_currency.upper()}
 
     async def crypto_quote_fetch(self, params: dict[str, str]) -> dict[str, Any]:
+        # A short in-memory reuse (60 s) counts as answering the request, which
+        # the keyless terms allow; nothing is written anywhere.
+        headers = {"Accept": "application/json"}
         key = self.secret(KEY)
-        if key is None:  # the router checks this first; kept for direct use
-            raise AdapterError(f"{self.title}: API key missing.")
+        if key is not None:
+            headers["X-CMC_PRO_API_KEY"] = key
         response = await self.get(
-            QUOTES,
+            QUOTES if key else PUBLIC_QUOTES,
             params=params,
-            headers={"X-CMC_PRO_API_KEY": key, "Accept": "application/json"},
+            headers=headers,
             cache_key=f"quote:{params['symbol']}:{params['convert']}",
         )
         try:
@@ -116,7 +148,12 @@ class CoinMarketCap(Adapter):
                     f"{coin.get('cmc_rank')}), the best-ranked active one.",
                 )
             )
-        return Result(data=data, warnings=warnings, delay_minutes=0)
+        return Result(
+            data=data,
+            warnings=warnings,
+            delay_minutes=0,
+            extras={"coinmarketcap_keyless": self.keyless, "storage_allowed": not self.keyless},
+        )
 
 
 def _quote_entry(coin: dict[str, Any], vs: str) -> dict[str, Any]:
@@ -174,5 +211,5 @@ def _raise_status(title: str, status: int, body: Any, params: dict[str, str]) ->
     if status == 403:
         raise AdapterError(f"{title}: the key's plan does not include this call{detail}.")
     if status == 429:
-        raise QuotaExceeded(f"{title}: limit reached{detail}.")
+        raise QuotaExceeded(f"{title}: limit reached{detail}; try again in a minute.")
     raise AdapterError(f"{title}: HTTP {status}{detail}.")

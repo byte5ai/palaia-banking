@@ -1,5 +1,10 @@
 # coinmarketcap: crypto prices
 
+The adapter works in two modes: with the owner's key (keyed API), or without
+one through the keyless public API. Every result says which in
+`metadata.extras.coinmarketcap_keyless` and whether the price may be kept
+(`metadata.extras.storage_allowed`: true with a key, false keyless).
+
 - Interface: `GET https://pro-api.coinmarketcap.com/v3/cryptocurrency/quotes/latest`
   with the owner's key in `X-CMC_PRO_API_KEY`. The v2 endpoint is deprecated.
 - Used for: `crypto_quote`.
@@ -17,7 +22,7 @@
   Enterprise; the spec is the more detailed source). `/v3/cryptocurrency/quotes/historical`
   is on Basic too (intraday 1 month, daily 1 year); the add-on does not use it yet.
 
-## Keyless public API (checked 2026-12-10, not used)
+## Keyless public API (checked 2026-12-10, used when no key is set)
 
 - Interface: `https://pro-api.coinmarketcap.com/public-api` plus the keyed
   path, no key and no account; same answers as the keyed API (a live
@@ -46,6 +51,9 @@
   which the keyed personal terms do allow as a cache.
 - Symbols are not unique on CoinMarketCap (`BTC` matches 14 coins); the
   adapter picks the active coin with the best rank and says so in a warning.
-- Notice in every result: data under the owner's key, not to be passed on.
-- Limits the add-on keeps: 50 calls a minute; answers are reused for 60
-  seconds (CoinMarketCap refreshes every 60 seconds).
+- Notice in every result: personal, non-commercial use, not to be passed on;
+  keyless data may not be stored.
+- Limits the add-on keeps: 50 calls a minute with a key, 20 keyless (its own
+  choice; CoinMarketCap publishes no number for the keyless pool); answers
+  are reused in memory for 60 seconds (CoinMarketCap refreshes every 60
+  seconds).

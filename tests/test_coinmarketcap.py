@@ -15,7 +15,7 @@ import respx
 from conftest import fixture
 
 from palaia_finance.adapters.base import AdapterError, NotCovered, QuotaExceeded
-from palaia_finance.adapters.coinmarketcap import QUOTES, CoinMarketCap
+from palaia_finance.adapters.coinmarketcap import PUBLIC_QUOTES, QUOTES, CoinMarketCap
 from palaia_finance.models import CryptoQuoteRequest
 
 ENV = {"COINMARKETCAP_API_KEY": "test-key"}
@@ -58,13 +58,18 @@ def test_single_match_has_no_warning():
     assert res.warnings == []
 
 
-def test_params_and_missing_key():
+def test_params_and_key_is_optional():
     a = _adapter({})
-    assert a.missing_credentials()[0].env == "COINMARKETCAP_API_KEY"
+    assert a.missing_credentials() == []
     assert a.crypto_quote_params(CryptoQuoteRequest(coin="eth", vs_currency="chf")) == {
         "symbol": "ETH",
         "convert": "CHF",
     }
+
+
+def test_limits_per_mode():
+    assert _adapter({}).limiter.calls == 20
+    assert _adapter().limiter.calls == 50
 
 
 @pytest.mark.anyio
@@ -79,6 +84,21 @@ async def test_fetch_sends_key_header():
     assert sent.headers["X-CMC_PRO_API_KEY"] == "test-key"
     assert sent.url.params["symbol"] == "BTC"
     assert sent.url.params["convert"] == "EUR"
+    assert res.extras == {"coinmarketcap_keyless": False, "storage_allowed": True}
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_without_key_uses_the_public_api_and_forbids_storage():
+    keyed = respx.get(QUOTES).mock(return_value=httpx.Response(500))
+    route = respx.get(PUBLIC_QUOTES).mock(
+        return_value=httpx.Response(200, json=fixture("coinmarketcap/v3_quotes_btc_eur.json"))
+    )
+    res = await _adapter({}).run("crypto_quote", CryptoQuoteRequest(coin="BTC"))
+    assert res.data.provider_symbol == "1"
+    assert "X-CMC_PRO_API_KEY" not in route.calls.last.request.headers
+    assert not keyed.called
+    assert res.extras == {"coinmarketcap_keyless": True, "storage_allowed": False}
 
 
 @pytest.mark.anyio
