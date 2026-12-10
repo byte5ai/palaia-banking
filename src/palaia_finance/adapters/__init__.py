@@ -4,6 +4,7 @@ one pull request that carries the result of its terms check (plan 3b, 9.5)."""
 from __future__ import annotations
 
 from .base import Adapter
+from .eodhd import Eodhd
 from .frankfurter import Frankfurter
 from .kraken import Kraken
 from .openfigi import OpenFigi
@@ -12,6 +13,7 @@ from .openfigi import OpenFigi
 ALL_ADAPTERS: dict[str, type[Adapter]] = {
     cls.name: cls
     for cls in (
+        Eodhd,
         Frankfurter,
         OpenFigi,
         Kraken,
