@@ -291,10 +291,14 @@ live).
     overwrite;
   - depot transactions are offered as bookings with the bank's reference as
     external reference (6.2), so a repeated fetch books nothing twice.
-- **Product registration:** every FinTS client needs a product ID from
-  Deutsche Kreditwirtschaft (free form at fints.org; reported wait: a few
-  weeks). Banks reject unregistered clients. byte5 registers the add-on once;
-  every install uses that ID. File it early.
+- **Product registration:** every FinTS client needs a product registration
+  number from Deutsche Kreditwirtschaft. Banks reject unregistered clients.
+  The product owner, byte5 GmbH, registers the add-on once (product name
+  "palaia", category "Web-Server"); every install uses that number in the
+  element "Produktbezeichnung". The completed form goes by email to
+  registrierung@hbci-zka.de (SIZ GmbH on behalf of Deutsche Kreditwirtschaft);
+  the number usually arrives within 10–15 working days (fints.org,
+  2026-12-10). The form is prepared; sending it is the maintainers' step.
 - **Library:** hbci4java (most complete, Java, LGPL) or python-fints plus an own
   parser for depot transactions (leaner, Python). Comparison in issue #3.
 
@@ -404,6 +408,5 @@ live call; the unit rules from section 7 are covered there.
   separated cleanly per user inside the add-on?
 - Bank PIN: storage and display rules.
 - FinTS library: hbci4java or python-fints.
-- Product registration: who files it, under which product name?
 - Tax figures: deliberately not in the first step. The data from 6.3 (FIFO,
   closed lots) would be the basis if they come later.
