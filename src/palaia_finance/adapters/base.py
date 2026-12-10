@@ -247,12 +247,17 @@ class Adapter:
         *,
         data: dict[str, Any] | None = None,
         json: Any = None,
+        content: str | bytes | None = None,
         headers: dict[str, str] | None = None,
     ) -> httpx.Response:
+        """POST through the rate limiter. ``content`` sends a body as given,
+        for services that sign the exact bytes."""
         if self.limiter is not None:
             await self.limiter.wait(self.title)
         try:
-            return await self.client.post(url, data=data, json=json, headers=headers)
+            return await self.client.post(
+                url, data=data, json=json, content=content, headers=headers
+            )
         except httpx.HTTPError as exc:
             raise AdapterError(f"{self.title}: not reachable ({type(exc).__name__}).") from exc
 
