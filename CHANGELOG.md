@@ -1,0 +1,22 @@
+# Changelog
+
+All notable changes to this add-on. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
+[SemVer](https://semver.org/).
+
+## [0.1.0] - unreleased
+
+### Added
+
+- Market data as read-only MCP tools: `coverage`, `search_instrument`,
+  `quote`, `history`, `indicators`, `fx_convert`, `crypto_quote`,
+  `crypto_history`, `crypto_portfolio`, with one answer shape (data,
+  provider, warnings, metadata, error).
+- Services: frankfurter (ECB rates), openfigi, kraken without a key; eodhd,
+  coinmarketcap and cointracking with the owner's key. The setting
+  `services` chooses them and their order.
+- Indicators SMA, EMA, RSI, MACD, Bollinger bands and ATR, checked against
+  StockCharts' reference spreadsheets.
+- Terms check per service in `docs/providers/`.
+- Container image for linux/amd64 and linux/arm64 under palaia's add-on
+  posture, smoke test, and palaia's catalog entry with its check.
