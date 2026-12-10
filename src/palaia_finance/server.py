@@ -3,6 +3,7 @@ supervisor expects (ADR-008)."""
 
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Awaitable, Callable
 from datetime import date
@@ -231,7 +232,18 @@ def create_server(app: FinanceApp) -> MCPServer:
     return server
 
 
+#: Loggers that would write request URLs, and with them keys some services
+#: take as a query parameter (EODHD's ``api_token``), into the add-on's log.
+QUIET_LOGGERS = ("httpx", "httpcore")
+
+
+def quiet_request_logs() -> None:
+    for name in QUIET_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
 def main() -> None:
+    quiet_request_logs()
     client = make_client()
     app = build(dict(os.environ), client)
     server = create_server(app)

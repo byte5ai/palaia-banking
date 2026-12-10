@@ -151,3 +151,15 @@ async def test_rate_limiter_refuses_instead_of_waiting_long():
     await lim.wait("X")
     with pytest.raises(QuotaExceeded, match="2 calls per 1 h"):
         await lim.wait("X")
+
+
+def test_every_service_has_its_terms_check_page():
+    from pathlib import Path
+
+    from palaia_finance.adapters import ALL_ADAPTERS
+
+    root = Path(__file__).resolve().parent.parent
+    index = (root / "docs/providers/README.md").read_text(encoding="utf-8")
+    for name, cls in ALL_ADAPTERS.items():
+        assert (root / cls.terms_doc).is_file(), cls.terms_doc
+        assert f"[{name}]" in index, name
