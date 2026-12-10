@@ -172,7 +172,12 @@ class Eodhd(Adapter):
         else:
             code = None
         if ref.symbol and code:
-            return {"ticker": f"{ref.symbol}.{code}", "code": code, "symbol": ref.symbol}
+            return {
+                "ticker": f"{ref.symbol}.{code}",
+                "code": code,
+                "symbol": ref.symbol,
+                "mic": ref.exchange,
+            }
         if ref.symbol and not ref.isin:
             symbol, _, suffix = ref.symbol.partition(".")
             if suffix and suffix.upper() in EXCHANGES:
@@ -202,6 +207,7 @@ class Eodhd(Adapter):
             "symbol": chosen["Code"],
             "search_row": chosen,
             "isin": ref.isin,
+            "mic": ref.exchange,
         }
 
     def _unit(self, code: str, search_row: dict[str, Any] | None) -> tuple[str, str]:
@@ -228,7 +234,7 @@ class Eodhd(Adapter):
             symbol=resolved["symbol"],
             name=row.get("Name"),
             isin=resolved.get("isin") or row.get("ISIN"),
-            exchange=_primary_mic(resolved["code"]),
+            exchange=resolved.get("mic") or _primary_mic(resolved["code"]),
             currency=currency,
             type=_TYPES.get(str(row.get("Type", "")).lower(), "other"),
             provider_symbol=resolved["ticker"],
