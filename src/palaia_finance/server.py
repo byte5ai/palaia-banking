@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import logging
 import os
+import signal
+import sys
 from collections.abc import Awaitable, Callable
 from datetime import date
 from typing import Any
@@ -242,8 +244,21 @@ def quiet_request_logs() -> None:
         logging.getLogger(name).setLevel(logging.WARNING)
 
 
+def exit_cleanly_on_sigterm() -> None:
+    """``docker stop`` sends SIGTERM. uvicorn shuts down gracefully on it and
+    then raises the signal again against the handler that was set before it
+    started; with Python's default that kills the process (exit code 143).
+    This handler makes that second delivery a normal exit."""
+
+    def _exit(_sig: int, _frame: object) -> None:
+        sys.exit(0)
+
+    signal.signal(signal.SIGTERM, _exit)
+
+
 def main() -> None:
     quiet_request_logs()
+    exit_cleanly_on_sigterm()
     client = make_client()
     app = build(dict(os.environ), client)
     server = create_server(app)
