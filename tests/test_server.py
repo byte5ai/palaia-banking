@@ -64,3 +64,20 @@ def test_request_urls_with_keys_never_reach_the_log(caplog):
     with caplog.at_level(logging.INFO):
         logging.getLogger("httpx").info("HTTP Request: GET https://eodhd.com/api/x?api_token=k")
     assert "api_token" not in caplog.text
+
+
+def test_sigterm_ends_the_process_with_exit_code_0():
+    import signal
+
+    import pytest
+
+    from palaia_finance.server import exit_cleanly_on_sigterm
+
+    before = signal.getsignal(signal.SIGTERM)
+    try:
+        exit_cleanly_on_sigterm()
+        with pytest.raises(SystemExit) as stop:
+            signal.raise_signal(signal.SIGTERM)
+        assert stop.value.code == 0
+    finally:
+        signal.signal(signal.SIGTERM, before)
