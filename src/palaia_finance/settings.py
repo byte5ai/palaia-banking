@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 
 #: Services active when the owner leaves the field as it is: the ones that
 #: need no account and whose terms allow personal automated use.
-DEFAULT_SERVICES = ("frankfurter", "openfigi", "kraken")
+DEFAULT_SERVICES = ("frankfurter", "openfigi", "kraken", "coinmarketcap")
 
 
 @dataclass(frozen=True, slots=True)

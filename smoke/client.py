@@ -45,9 +45,13 @@ async def basic(target, unknown: str | None = None) -> None:
             (s for s in cov["data"]["services"] if s["active"]), key=lambda s: s["order"]
         )
         active = [s["service"] for s in services]
-        if active != ["frankfurter", "openfigi", "kraken"]:
+        if active != ["frankfurter", "openfigi", "kraken", "coinmarketcap"]:
             fail(f"default active services are {active}")
         print(f"coverage: active {active}")
+        cmc = next(s for s in services if s["service"] == "coinmarketcap")
+        if not cmc["ready"]:
+            fail(f"coinmarketcap is not ready without a key: {cmc}")
+        print("coverage: coinmarketcap ready without a key")
         if unknown:
             notes = [w["message"] for w in cov["warnings"] if w["code"] == "settings"]
             if not any(unknown in n for n in notes):
