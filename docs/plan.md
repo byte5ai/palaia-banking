@@ -140,14 +140,38 @@ Firecrawl or Playwright.
   tools, so there is only one portfolio truth.
 - Portfolios: any number per owner (for example "comdirect", "Crypto"), each
   with a name, bank or broker (free text) and base currency.
+- Linked portfolio from CoinTracking: the owner can link their CoinTracking
+  account as a read-only portfolio. Its positions come from CoinTracking's
+  balances, not from transactions, and cannot be edited in palaia. The owner
+  keeps crypto holdings either in CoinTracking or as transactions in a palaia
+  portfolio, not both: if the same coin appears in the linked portfolio and in
+  a transaction-based one, both positions are flagged as possibly counted
+  twice and the overall total is marked incomplete. `crypto_portfolio` stays
+  the market data tool that returns CoinTracking's own view (gains, history).
 
 ### 6.2 Transactions
 
 - The add-on stores transactions, not finished positions. Positions are
   computed from them.
 - Fields: instrument (ISIN/WKN/ticker or coin), type, date, quantity, price,
-  currency, fees, taxes, note, and an optional external reference (for example
-  a confirmation ID).
+  currency, fees, taxes, note, an optional external reference (for example a
+  confirmation ID) and an optional "provisional" flag.
+- A delivery in may have no price, for holdings whose cost is unknown (for
+  example delivered years ago without a confirmation). The lots it opens have
+  an unknown cost; the position's cost and gain/loss are shown as "unknown",
+  and totals that include them are marked incomplete (section 7). Adding the
+  cost later is an edit of that transaction.
+- Provisional transactions: known from a conversation, confirmation still
+  outstanding. They count in the holdings and are visibly marked. A booking
+  with an external reference replaces a provisional transaction instead of
+  adding a second one:
+  - explicitly, when the booking names the provisional transaction's ID;
+  - otherwise automatically, when exactly one provisional transaction in the
+    same portfolio has the same instrument, type and quantity within 10 days of
+    the booking date (default, adjustable).
+  The result always reports the replacement. With several or no candidates
+  the booking is added and the result lists the provisional transactions that
+  are still open.
 - The external reference is unique per portfolio. A second booking with the
   same reference is refused and returns the existing transaction, so a second
   import run books nothing twice.
@@ -179,7 +203,8 @@ Firecrawl or Playwright.
 - Required fields: instrument, price, currency (unit as in section 7), source
   (free text), timestamp of the price.
 - Display: clearly marked "supplied, not from a price service", with source
-  and age.
+  and age. A supplied price older than an adjustable age (default 3 trading
+  days) is flagged as stale; totals that include it are marked incomplete.
 - Precedence: a price from an active service always wins. A supplied price
   counts only while no service has one.
 - The add-on never fetches supplied prices itself. The documentation
@@ -217,11 +242,20 @@ Firecrawl or Playwright.
   is tested per adapter.
 - The portfolio converts all values into its base currency (ECB reference
   rates) and shows price, unit and exchange rate per position.
-- Plausibility: every valuation is checked against the last valuation price
-  of the same instrument. A jump above a threshold (default for example ±50 %
-  since the last valuation, adjustable per instrument type, higher for
-  leveraged products) is flagged and kept out of totals. Recorded corporate
-  actions (6.2) reset the reference value.
+- Plausibility: every valuation is checked against a reference value of the
+  same instrument, in this order:
+  1. the previous close from the same service, when the service delivers it;
+  2. otherwise the stored last valuation price;
+  3. for the first valuation of an instrument, the price of its most recent
+     transaction, when there is one;
+  4. otherwise there is no check, and the position is marked "not checked".
+  A jump above a threshold (default for example ±50 %, adjustable per
+  instrument type, higher for leveraged products) is flagged and kept out of
+  totals. Recorded corporate actions (6.2) reset the reference value.
+- Confirming a jump: a real jump can be confirmed with a reason
+  (`portfolio_confirm_price`). The position then counts in totals again. The
+  confirmation applies only to that reference value and expires with the next
+  one, so a later jump is checked again.
 - Totals (portfolio value, gain/loss) that include a flagged position or a
   position without a price are themselves marked incomplete and name the
   affected positions.
@@ -315,7 +349,7 @@ live call; the unit rules from section 7 are covered there.
 | Group | Tools |
 |---|---|
 | Market data | `coverage`, `search_instrument`, `quote`, `history`, `indicators` (SMA, EMA, RSI, MACD, Bollinger, ATR … computed from the fetched history; own implementation of the standard formulas, nothing taken from TradingView/Pine), `fx_convert`, `crypto_quote`, `crypto_history`, `crypto_portfolio` (CoinTracking) |
-| Portfolio | `portfolio_list`, `portfolio_closed`, `portfolio_holdings_history`, `portfolio_add_transaction`, `portfolio_edit_transaction`, `portfolio_delete_transaction`, `portfolio_transactions`, `portfolio_corporate_action`, `portfolio_import_csv`, `portfolio_export_csv`, `price_supply` |
+| Portfolio | `portfolio_list`, `portfolio_closed`, `portfolio_holdings_history`, `portfolio_add_transaction`, `portfolio_edit_transaction`, `portfolio_delete_transaction`, `portfolio_transactions` (filter includes provisional ones), `portfolio_corporate_action`, `portfolio_confirm_price`, `portfolio_link_cointracking`, `portfolio_import_csv`, `portfolio_export_csv`, `price_supply` |
 | Watchlists | `watchlist_list`, `watchlist_add`, `watchlist_remove`, `watchlist_edit`, `watchlist_export` |
 | Bank | `bank_accounts`, `bank_transactions`, `bank_depot_holdings`, `bank_depot_transactions`, `bank_continue` (after approval in the bank's app), `bank_sync_proposals` (differences to the portfolio) |
 
