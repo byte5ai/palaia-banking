@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from .base import Adapter
 from .frankfurter import Frankfurter
+from .kraken import Kraken
 from .openfigi import OpenFigi
 
 #: Every adapter the add-on ships, by service id.
@@ -13,5 +14,6 @@ ALL_ADAPTERS: dict[str, type[Adapter]] = {
     for cls in (
         Frankfurter,
         OpenFigi,
+        Kraken,
     )
 }
