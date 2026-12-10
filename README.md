@@ -33,7 +33,7 @@ Prices carry their currency and unit; London prices in pence say so.
 
 The add-on asks the services in the order of the **Market data services**
 setting and moves on when one cannot answer. Without any key the add-on
-works with `frankfurter, openfigi, kraken`.
+works with `frankfurter, openfigi, kraken, coinmarketcap`.
 
 | Service | Key | Tools | Terms |
 |---|---|---|---|
@@ -41,7 +41,7 @@ works with `frankfurter, openfigi, kraken`.
 | `openfigi` | optional | `search_instrument` | [identifiers](docs/providers/openfigi.md) |
 | `kraken` | none | `crypto_quote`, `crypto_history` | [personal use](docs/providers/kraken.md) |
 | `eodhd` | EODHD API key | `search_instrument`, `quote`, `history` | [personal use](docs/providers/eodhd.md) |
-| `coinmarketcap` | CoinMarketCap API key | `crypto_quote` | [personal use](docs/providers/coinmarketcap.md) |
+| `coinmarketcap` | optional | `crypto_quote` | [personal use](docs/providers/coinmarketcap.md) |
 | `cointracking` | CoinTracking API key and secret | `crypto_portfolio` | [your own data](docs/providers/cointracking.md) |
 
 To use a keyed service, add its name to the setting and enter its key; the

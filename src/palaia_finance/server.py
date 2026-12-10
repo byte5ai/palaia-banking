@@ -44,7 +44,8 @@ owner activated in this add-on's settings, under the owner's own contracts. \
 Every tool answers in the same envelope: data, provider (the service that \
 answered), warnings, metadata (fetch time, delay, required notices) and error. \
 Call `coverage` first to see which services are active and ready for which \
-tools. Pass the notices in metadata on when you show the data. Prices carry \
+tools. Pass the notices in metadata on when you show the data, and do not \
+save a result whose metadata.extras.storage_allowed is false. Prices carry \
 `currency` (ISO code) and `unit` (the same code, or GBX/ZAC/ILA for pence, \
 South African cents, agorot). Securities are named by ISIN, or by symbol with \
 an optional exchange as ISO 10383 MIC (XETR = Xetra, XFRA = Frankfurt, XSTU = \

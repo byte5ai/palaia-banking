@@ -12,8 +12,9 @@ All notable changes to this add-on. The format follows
   `quote`, `history`, `indicators`, `fx_convert`, `crypto_quote`,
   `crypto_history`, `crypto_portfolio`, with one answer shape (data,
   provider, warnings, metadata, error).
-- Services: frankfurter (ECB rates), openfigi, kraken without a key; eodhd,
-  coinmarketcap and cointracking with the owner's key. The setting
+- Services: frankfurter (ECB rates), openfigi, kraken and coinmarketcap
+  (keyless public API) without a key; eodhd and cointracking with the owner's
+  key, coinmarketcap with a key for its API terms and higher limits. The setting
   `services` chooses them and their order.
 - Indicators SMA, EMA, RSI, MACD, Bollinger bands and ATR, checked against
   StockCharts' reference spreadsheets.
