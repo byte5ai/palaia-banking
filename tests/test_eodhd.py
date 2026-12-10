@@ -162,6 +162,7 @@ async def test_symbol_with_eodhd_suffix():
         HistoryRequest(instrument=InstrumentRef(symbol="SAP.XETRA"), start=date(2026, 11, 2)),
     )
     assert res.data.currency == "EUR" and res.warnings == []
+    assert res.data.instrument.exchange == "XETR"
     assert route.calls[0].request.url.params["from"] == "2026-11-02"
 
 
