@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Check a palaia catalog entry for this add-on against the add-on itself.
+
+palaia's bundled add-on index (v3/server/src/palaia_hub/market/data/
+starter-index.json in byte5ai/palaia) says which image to install, on which
+port palaia reaches it, and which settings the install form offers; each
+setting reaches the add-on as an environment variable named after the field,
+upper-cased. If any of that disagrees with the code, an install starts an
+add-on palaia cannot reach, offers settings the add-on never reads, or hands
+a key over as a plain setting.
+
+catalog-entry.json in this repository is the entry palaia's index carries
+(or will carry, from this add-on's first release on).
+
+Usage: uv run script/check-catalog-entry [<path or https URL of an index or entry>]
+Without an argument it checks catalog-entry.json.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+import urllib.request
+from pathlib import Path
+
+from palaia_finance.adapters import ALL_ADAPTERS
+from palaia_finance.server import PATH, PORT
+from palaia_finance.settings import DEFAULT_SERVICES
+
+PALAIA_MAIN = (
+    "https://raw.githubusercontent.com/byte5ai/palaia/main/"
+    "v3/server/src/palaia_hub/market/data/starter-index.json"
+)
+ENTRY_ID = "palaia.finance"
+IMAGE = re.compile(r"^ghcr\.io/byte5ai/palaia-finance:\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$")
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def load(source: str) -> dict:
+    if source.startswith("https://"):
+        with urllib.request.urlopen(source, timeout=30) as response:  # noqa: S310 - https only
+            return json.load(response)
+    return json.loads(Path(source).read_text(encoding="utf-8"))
+
+
+def problems_of(entry: dict) -> list[str]:
+    problems = []
+    image = str(entry.get("source", {}).get("value", ""))
+    if entry.get("source", {}).get("type") != "image" or not IMAGE.match(image):
+        problems.append(f"the image is {image!r}, not ghcr.io/byte5ai/palaia-finance:<version>")
+    if entry.get("kind") != "container":
+        problems.append(f"kind is {entry.get('kind')!r}, not 'container'")
+    expected = {"port": PORT, "path": PATH}
+    if entry.get("container") != expected:
+        problems.append(f"container is {entry.get('container')}, the add-on serves {expected}")
+    if entry.get("permissions") != ["network"]:
+        problems.append(f"permissions are {entry.get('permissions')}, the add-on needs ['network']")
+
+    properties = (entry.get("config_schema") or {}).get("properties") or {}
+    offered = {name.upper(): prop for name, prop in properties.items()}
+    secrets = {c.env for cls in ALL_ADAPTERS.values() for c in cls.credentials}
+    read = secrets | {"SERVICES"}
+    for env in sorted(set(offered) - read):
+        problems.append(f"the setting {env.lower()} is offered, but the add-on never reads {env}")
+    for env in sorted(read - set(offered)):
+        problems.append(f"the add-on reads {env}, but no setting {env.lower()} is offered")
+    for env in sorted(secrets & set(offered)):
+        if offered[env].get("type") != "secret":
+            problems.append(f"{env.lower()} carries a key and must be of type 'secret'")
+    services = offered.get("SERVICES", {})
+    if services.get("type") != "string":
+        problems.append("services must be a string setting")
+    if services.get("default") != ", ".join(DEFAULT_SERVICES):
+        problems.append(
+            f"services defaults to {services.get('default')!r}, the add-on to "
+            f"{', '.join(DEFAULT_SERVICES)!r}"
+        )
+    for name in ALL_ADAPTERS:
+        if name not in str(services.get("description", "")):
+            problems.append(f"the services description does not name the service {name}")
+    for env, prop in offered.items():
+        if prop.get("format") == "path":
+            problems.append(f"{env.lower()} asks for a server folder, which palaia refuses")
+    return problems
+
+
+def main() -> int:
+    source = sys.argv[1] if len(sys.argv) > 1 else str(ROOT / "catalog-entry.json")
+    if source == "palaia-main":
+        source = PALAIA_MAIN
+    data = load(source)
+    entries = [e for e in data.get("entries", [data]) if e.get("id") == ENTRY_ID]
+    if len(entries) != 1:
+        print(f"FAIL: {source} has {len(entries)} entries with id {ENTRY_ID}")
+        return 1
+    problems = problems_of(entries[0])
+    for problem in problems:
+        print(f"FAIL: {problem}")
+    if problems:
+        print(f"(checked {source})")
+        return 1
+    print(f"OK: {ENTRY_ID} in {source} matches this add-on")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

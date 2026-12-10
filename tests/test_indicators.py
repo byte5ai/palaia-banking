@@ -1,0 +1,131 @@
+"""Indicators against published reference values (StockCharts ChartSchool
+example spreadsheets) and hand-derived series."""
+
+from __future__ import annotations
+
+import json
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from palaia_finance import indicators as ind
+
+REF = json.loads((Path(__file__).parent / "fixtures/indicators/stockcharts.json").read_text())
+
+
+def _bars(closes, highs=None, lows=None):
+    start = datetime(2026, 1, 1)
+    return [
+        {
+            "time": (start + timedelta(days=i)).isoformat(),
+            "close": c,
+            "high": highs[i] if highs else None,
+            "low": lows[i] if lows else None,
+        }
+        for i, c in enumerate(closes)
+    ]
+
+
+def _assert_series(got, expected, tol=5e-4):
+    assert len(got) == len(expected)
+    for i, (g, e) in enumerate(zip(got, expected, strict=True)):
+        if e is None:
+            assert g is None, f"index {i}: expected warm-up None, got {g}"
+        else:
+            assert g == pytest.approx(e, abs=tol), f"index {i}"
+
+
+def _values(points, key):
+    return [p.values[key] for p in points]
+
+
+def test_rsi_matches_stockcharts():
+    ref = REF["rsi14"]
+    pts = ind.compute("rsi", ind.resolve_params("rsi", {}), _bars(ref["close"]))
+    _assert_series(_values(pts, "rsi"), ref["rsi"])
+
+
+def test_sma_and_ema_match_stockcharts():
+    ref = REF["ma10"]
+    bars = _bars(ref["close"])
+    _assert_series(_values(ind.compute("sma", {"period": 10}, bars), "sma"), ref["sma"])
+    _assert_series(_values(ind.compute("ema", {"period": 10}, bars), "ema"), ref["ema"])
+
+
+def test_atr_matches_stockcharts():
+    ref = REF["atr14"]
+    pts = ind.compute("atr", {"period": 14}, _bars(ref["close"], ref["high"], ref["low"]))
+    _assert_series(_values(pts, "atr"), ref["atr"])
+
+
+def test_bollinger_matches_stockcharts():
+    ref = REF["bb20_2"]
+    pts = ind.compute("bollinger", {"period": 20, "stddev": 2}, _bars(ref["close"]))
+    for key in ("middle", "upper", "lower"):
+        _assert_series(_values(pts, key), ref[key])
+
+
+def test_macd_on_a_linear_series():
+    # For x_t = t an SMA-seeded EMA(n) is exactly t - (n - 1) / 2 from its
+    # first value on, so MACD(12, 26) is (26 - 12) / 2 = 7, the signal line
+    # (EMA of a constant) is 7 and the histogram 0.
+    closes = [float(t) for t in range(60)]
+    pts = ind.compute("macd", ind.resolve_params("macd", {}), _bars(closes))
+    line, sig, hist = (_values(pts, k) for k in ("macd", "signal", "histogram"))
+    assert all(v is None for v in line[:25]) and line[25] == pytest.approx(7)
+    assert all(v is None for v in sig[:33]) and sig[33] == pytest.approx(7)
+    assert all(v == pytest.approx(7) for v in line[25:])
+    assert all(v == pytest.approx(0, abs=1e-9) for v in hist[33:])
+
+
+def test_ema_on_a_linear_series():
+    closes = [float(t) for t in range(30)]
+    got = _values(ind.compute("ema", {"period": 5}, _bars(closes)), "ema")
+    assert got[:4] == [None] * 4
+    assert got[4:] == pytest.approx([t - 2 for t in range(4, 30)])
+
+
+def test_rsi_extremes():
+    up = _values(ind.compute("rsi", {"period": 3}, _bars([1, 2, 3, 4, 5])), "rsi")
+    assert up == [None, None, None, 100.0, 100.0]
+    flat = _values(ind.compute("rsi", {"period": 3}, _bars([5, 5, 5, 5])), "rsi")
+    assert flat[3] == 50.0
+    down = _values(ind.compute("rsi", {"period": 3}, _bars([5, 4, 3, 2])), "rsi")
+    assert down[3] == 0.0
+
+
+def test_too_few_bars_is_a_clear_error():
+    with pytest.raises(ValueError, match="needs at least 15 bars; the service returned 3"):
+        ind.compute("rsi", {"period": 14}, _bars([1, 2, 3]))
+
+
+def test_atr_without_high_low_is_refused():
+    with pytest.raises(ValueError, match="high and low"):
+        ind.compute("atr", {"period": 2}, _bars([1, 2, 3]))
+
+
+@pytest.mark.parametrize(
+    ("indicator", "params", "message"),
+    [
+        ("rsi", {"length": 3}, "no parameter length"),
+        ("sma", {"period": 0}, "positive"),
+        ("ema", {"period": 2.5}, "whole number"),
+        ("macd", {"fast": 30}, "fast must be shorter"),
+    ],
+)
+def test_invalid_params(indicator, params, message):
+    with pytest.raises(ValueError, match=message):
+        ind.resolve_params(indicator, params)
+
+
+def test_resolve_params_merges_defaults():
+    assert ind.resolve_params("macd", {"signal": 5}) == {"fast": 12, "slow": 26, "signal": 5}
+    assert ind.resolve_params("bollinger", {"stddev": 2.5}) == {"period": 20, "stddev": 2.5}
+
+
+def test_default_start_leaves_room_for_warm_up():
+    end = date(2026, 12, 10)
+    start = ind.default_start("macd", ind.resolve_params("macd", {}), end, "1d")
+    # (26 + 9 - 2) * 3 + 100 = 199 trading days ≈ 279 calendar days, + 7.
+    assert (end - start).days == 286
