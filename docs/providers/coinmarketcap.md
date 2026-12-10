@@ -12,8 +12,38 @@
   plan with 15,000 call credits a month, 50 calls a minute and commercial use
   of latest data. The add-on keeps to the stricter personal terms until those
   terms are checked again.
-- Not used: the keyless public API (`/public-api/...`); its terms are not
-  checked yet (byte5ai/palaia-finance#10).
+- Plans: CoinMarketCap's OpenAPI spec lists `/v3/cryptocurrency/quotes/latest`
+  for every plan from Basic up (the HTML reference page names only Growth and
+  Enterprise; the spec is the more detailed source). `/v3/cryptocurrency/quotes/historical`
+  is on Basic too (intraday 1 month, daily 1 year); the add-on does not use it yet.
+
+## Keyless public API (checked 2026-12-10, not used)
+
+- Interface: `https://pro-api.coinmarketcap.com/public-api` plus the keyed
+  path, no key and no account; same answers as the keyed API (a live
+  `quotes/latest` call answered identically shaped JSON). 35 endpoints, among
+  them `/v3/cryptocurrency/quotes/latest`, `/v2/simple/price`,
+  `/v2/tools/price-conversion` and DEX data; no price history for coins
+  (`/v1/k-line/candles` covers DEX pools only). Rate limit: one pool per IP
+  address, no number published; 429 means back off.
+- Terms: the keyless OpenAPI spec names the website's
+  [Terms of Use](https://coinmarketcap.com/legal/terms/) (last updated
+  24 Nov 2025), not the API terms. They are written for the website and app:
+  - personal, non-commercial use only, unless agreed separately (2.1);
+  - no automated data gathering, and no downloading or storing of content,
+    "unless expressly authorized by CMC" (5.1.04). The keyless API is CMC's own
+    offer for scripts and agents, which reads as authorisation of automated
+    access; storing is not authorised anywhere;
+  - no aggregating content to make it available to third parties (5.1.02);
+  - content may not be the basis of a financial product without CMC's written
+    consent (disclaimer section);
+  - no clause on AI or machine use of the data (the AI clause covers CMC's own
+    AI features), no attribution required.
+- Result: **allowed with conditions, for personal use**: one owner, no
+  business use, nothing passed on, and no storage beyond answering the
+  request. A short in-memory reuse is the same as answering the request;
+  keeping prices (for example a portfolio's price history) is not covered,
+  which the keyed personal terms do allow as a cache.
 - Symbols are not unique on CoinMarketCap (`BTC` matches 14 coins); the
   adapter picks the active coin with the best rank and says so in a warning.
 - Notice in every result: data under the owner's key, not to be passed on.
