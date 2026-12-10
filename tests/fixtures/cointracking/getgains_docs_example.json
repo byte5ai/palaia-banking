@@ -1,0 +1,29 @@
+{
+ "success": 1,
+ "method": "getGains",
+ "display_currency": "EUR",
+ "gains": {
+  "BTC": {
+   "coin": "BTC",
+   "amount": 1.78089028,
+   "cost_per_unit": 2291.86172749,
+   "current_price": 3308.66,
+   "change_percent": 44.37,
+   "cost": 4081.55,
+   "current_value": 5892.36,
+   "unrealized": 1810.81,
+   "realized": 173072.97
+  },
+  "ETH": {
+   "coin": "ETH",
+   "amount": 215.44959198,
+   "cost_per_unit": 97.38549511,
+   "current_price": 3308.66,
+   "change_percent": 3297.49,
+   "cost": 20981.67,
+   "current_value": 712849.45,
+   "unrealized": 691867.78,
+   "realized": 178638.97
+  }
+ }
+}

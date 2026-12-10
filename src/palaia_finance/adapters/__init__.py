@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from .base import Adapter
 from .coinmarketcap import CoinMarketCap
+from .cointracking import CoinTracking
 from .eodhd import Eodhd
 from .frankfurter import Frankfurter
 from .kraken import Kraken
@@ -19,5 +20,6 @@ ALL_ADAPTERS: dict[str, type[Adapter]] = {
         OpenFigi,
         Kraken,
         CoinMarketCap,
+        CoinTracking,
     )
 }
