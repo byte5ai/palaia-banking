@@ -74,11 +74,6 @@ async def _fx(app):
     return await app.fx_convert(REQ)
 
 
-@pytest.fixture
-def anyio_backend():
-    return "asyncio"
-
-
 @pytest.mark.anyio
 async def test_first_ready_service_answers_and_skips_are_reported():
     adapters = {
