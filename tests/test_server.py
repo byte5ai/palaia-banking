@@ -22,11 +22,6 @@ TOOLS = {
 }
 
 
-@pytest.fixture
-def anyio_backend():
-    return "asyncio"
-
-
 def _server(env=None):
     return create_server(build(env or {"SERVICES": "none"}, httpx.AsyncClient(), {}))
 
