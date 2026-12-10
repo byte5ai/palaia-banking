@@ -1,0 +1,1 @@
+{"success":0,"method":"getBalance","error":"SIGN_INCORRECT","error_msg":"ERROR: Sign is not correct. Either the API Key or the API Secret is incorrect."}

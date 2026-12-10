@@ -1,5 +1,7 @@
-# Keeps the actions' commit-SHA pins current. The add-on's own ecosystems
-# (base image, packages) are added with its code.
+# Keeps the pins current: the actions (by commit SHA), the base image (by
+# digest) and the Python packages (by uv.lock). ci.yml runs the tests, builds
+# both architectures and runs the smoke test on every such PR. A merged bump
+# ships with the next release tag.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -10,4 +12,25 @@ updates:
       prefix: "chore(ci)"
     groups:
       actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directory: "/"
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "chore"
+    # A Python minor is a deliberate move, not something to take as it comes.
+    ignore:
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+
+  - package-ecosystem: uv
+    directory: "/"
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "chore"
+    groups:
+      python:
         patterns: ["*"]

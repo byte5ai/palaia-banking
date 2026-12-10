@@ -1,0 +1,4 @@
+[
+  {"Code": "AAPL", "Exchange": "US", "Name": "Apple Inc.", "Type": "Common Stock", "Country": "USA", "Currency": "USD", "ISIN": "US0378331005", "isPrimary": true, "previousClose": 326.57, "previousCloseDate": "2026-09-10"},
+  {"Code": "AAPL", "Exchange": "BA", "Name": "Apple Inc DRC", "Type": "Common Stock", "Country": "Argentina", "Currency": "ARS", "ISIN": "US0378331005", "isPrimary": false, "previousClose": 26060, "previousCloseDate": "2026-09-10"}
+]
