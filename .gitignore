@@ -1,3 +1,7 @@
 # Agent instructions stay local (rules go to CONTRIBUTING.md).
 AGENTS.md
 CLAUDE.md
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/

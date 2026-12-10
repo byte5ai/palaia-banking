@@ -1,24 +1,38 @@
 # Contributing to the palaia finance add-on
 
-This repository will hold palaia's finance add-on: a container image that
+This repository holds palaia's finance add-on: a container image that
 palaia's add-on supervisor runs and that gives the owner's AI market data,
-an integrated portfolio with watchlists, and read-only access to their bank
-accounts and depots. The plan is in [docs/plan.md](docs/plan.md). palaia itself, including the supervisor and the add-on
-index, lives in [byte5ai/palaia](https://github.com/byte5ai/palaia); the
-browser add-on in [byte5ai/palaia-browser](https://github.com/byte5ai/palaia-browser)
-shows the layout an add-on repository follows.
-
-The code does not exist yet. The first feature pull request brings it
-together with its build, its smoke test and the `ci.yml` workflow whose
-`ci-required` job then becomes the required check.
+and later an integrated portfolio with watchlists and read-only access to
+their bank accounts and depots. The plan is in [docs/plan.md](docs/plan.md).
+palaia itself, including the supervisor and the add-on index, lives in
+[byte5ai/palaia](https://github.com/byte5ai/palaia); the browser add-on in
+[byte5ai/palaia-browser](https://github.com/byte5ai/palaia-browser) shows the
+layout an add-on repository follows.
 
 ## Development setup
+
+Needs [uv](https://docs.astral.sh/uv/); it brings Python 3.13 if missing.
 
 ```bash
 git clone https://github.com/byte5ai/palaia-finance.git
 cd palaia-finance
-script/setup      # the git hooks in .hooks/
+script/setup                     # locked dependencies and the git hooks in .hooks/
+uv run pytest -q                 # tests, against recorded answers; no network
+uv run ruff check . && uv run ruff format --check .
+uv run script/check-catalog-entry
 ```
+
+The image builds and is smoke-tested in CI (`ci.yml`, required check
+`ci-required`); locally `docker build -t palaia-finance:dev .` and
+`smoke/smoke-test.sh palaia-finance:dev` do the same.
+
+## Adding a market data service
+
+One pull request per service: the adapter in `src/palaia_finance/adapters/`
+(the steps `<tool>_params`, `<tool>_fetch`, `<tool>_transform` per tool), its
+tests against answers recorded from the real API (`tests/fixtures/`), its
+terms check in `docs/providers/` (admission rules in section 3 of the plan),
+and its settings in `catalog-entry.json`.
 
 ## Branches and pull requests
 
@@ -32,7 +46,7 @@ pushes to `main` directly; the pre-push hook in `.hooks/` refuses it.
 
 ## Versions and releases
 
-Once there is code, `VERSION` follows SemVer (fix = patch, feature = minor;
+`VERSION` follows SemVer (fix = patch, feature = minor;
 a major only after the maintainers agreed) and is bumped together with
 `CHANGELOG.md` in the same commit. A release is a tag `v<version>` on `main`,
 set by a maintainer.
