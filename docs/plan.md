@@ -298,7 +298,7 @@ live).
   element "Produktbezeichnung". The completed form goes by email to
   registrierung@hbci-zka.de (SIZ GmbH on behalf of Deutsche Kreditwirtschaft);
   the number usually arrives within 10–15 working days (fints.org,
-  2026-12-10). The form is prepared; sending it is the maintainers' step.
+  2026-12-10). Filed on 2026-12-10; the number is pending (issue #3).
 - **Library:** hbci4java (most complete, Java, LGPL) or python-fints plus an own
   parser for depot transactions (leaner, Python). Comparison in issue #3.
 
