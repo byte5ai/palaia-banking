@@ -1,0 +1,375 @@
+# Plan: the palaia finance add-on
+
+Status: draft for review, 2026-12-10. Nothing is built yet. Not legal
+advice. **[checked]** means the provider's terms or documentation were read
+on 2026-12-09 or 2026-12-10; **[unchecked]** means not yet verified against the
+source.
+
+## 1. Goal
+
+The owner's AI apps get one finance add-on in palaia with three parts:
+
+- **Market data:** prices, price history and indicators for any security or
+  crypto asset, not only the owner's holdings, so an agent can research and
+  recommend.
+- **Portfolio and watchlists:** stored in palaia. Every connected AI app
+  (Claude, ChatGPT, …) sees the same data, and the owner maintains it once.
+- **Bank access:** read-only access to German bank accounts and securities
+  depots over FinTS (issue #3).
+
+The add-on is open source (MIT) and published by byte5. It must not contain
+any of the usual traps that lead to a cease-and-desist letter.
+
+## 2. Principles
+
+- For prices, the add-on only provides interfaces to services that legally
+  offer data for retrieval, free or paid. byte5 delivers no market data, holds
+  no key of its own and runs no central cache.
+- The owner activates the services they want. For services with an account,
+  they enter their own credentials. Data is fetched directly from the owner's
+  host, under the owner's contract with the provider.
+- The add-on builds no price history on the host. Histories come from the
+  provider on demand. At most a short cache is kept, where the provider allows
+  it.
+- The add-on stores only the owner's own data: portfolio, transactions,
+  watchlists, supplied prices, the last valuation price per position, bank
+  data fetched over FinTS, settings.
+- No adapter scrapes web pages or uses unofficial endpoints.
+- Bank access is read-only by construction (section 8).
+
+## 3. Admission rules for market data services
+
+a) An official interface whose terms allow the customer to fetch data
+   automatically.
+b) The terms are checked, especially for clauses on AI and machine use,
+   redistribution, storage and required notices. Result and date go into the
+   add-on's documentation.
+c) The adapter respects rate limits and passes required notices on in every
+   result (for example "Powered by CoinGecko", the ECB as source, the delay).
+d) On activation, palaia shows the plan's limits, for example "Personal use:
+   only for you, not for business purposes, do not share the key", and an
+   estimate of what the quota covers. Example: EODHD's free access (20 calls
+   a day) is not enough for a portfolio of a few dozen positions with
+   history.
+e) Providers are named factually only: no logos, no suggestion of a
+   partnership.
+f) If a provider changes its terms so that the use is no longer allowed, its
+   adapter is removed in the next release.
+
+## 4. Services: first selection
+
+### Stocks, ETFs, indices
+
+- **EODHD** (key; free 20 calls/day, paid from 19.99 $/month) [checked]
+  Personal use covers software "that runs for you alone … automated
+  calculations", as long as data and results are not provided to anyone else.
+  The key belongs to one person; business use is not covered. Xetra,
+  Frankfurt, Stuttgart, more than 30 years of daily history, own MCP server.
+  No derivatives.
+- **Twelve Data** (key) [unchecked] EU prices from Cboe Europe, ISIN search only
+  as an add-on package, own MCP server.
+- **Alpha Vantage** (key) [unchecked] Xetra included, free 25 calls/day.
+- **Massive/Polygon** (key) [unchecked] US markets only.
+- **Finnhub, Financial Modeling Prep, Marketstack** (key) [unchecked]
+  candidates.
+
+### German leveraged products and current prices of German exchanges
+
+- **Deutsche Börse, delayed MiFIR data** (no key) [checked] Xetra, Börse
+  Frankfurt, Frankfurt certificates (post-trade only), Tradegate, Eurex.
+  15 minutes delayed, file list through a JSON interface, JSON.gz, about 24 h
+  available, no history. Free as long as not commercialised.
+  Open: automated retrieval is not regulated explicitly. Whether Market Data
+  Policy §10 (licence for use in AI solutions) also applies to delayed data is
+  unclear. Only whole-market files exist (Frankfurt certificates ≈ 655 MB gz a
+  day); whether a single price can be extracted economically is open.
+- **Börse Stuttgart, delayed MiFIR data** (no key) [checked] XSTU, XSTF (Euwax
+  derivatives), XSTP, XCTS. Minute files, about 3 days available, links only on
+  an HTML page; download without a key tested. Open: as for Deutsche Börse.
+- **gettex delayed data** [unchecked] natural persons only, private use only, no
+  redistribution. Whether a self-hosted add-on qualifies is open.
+- **Interactive Brokers** (account) [unchecked] data packages for
+  Frankfurt/Xetra and Stuttgart including Euwax. Only community MCP servers.
+  Later stage.
+- **TradingView, official MCP server** (subscription) [partly checked] daily
+  limit per plan. Two German leveraged products tested were not found.
+- Until a service covers leveraged products: supplied prices (6.4), for
+  example from the bank's depot holdings (section 8).
+
+### Crypto
+
+- **CoinGecko** (no key or demo key) [partly checked] required notice
+  "Powered by CoinGecko", about 5 calls/minute, coarse candles.
+- **CoinMarketCap** (key; Basic plan free) [checked] The personal terms allow
+  viewing, downloading and caching for one's own use. No redistribution, no
+  sharing of the key, no commercial use, storage only as a cache. No AI clause
+  found. The public API without a key is [unchecked].
+- **Kraken, public market data** (no key) [checked] Permission is required only
+  for "non-personal commercial use" of the public data (notice in the legacy
+  API docs); personal use is free. Only pairs traded on Kraken.
+- **CoinTracking** (key, PRO plan or higher) [checked] returns the owner's own
+  portfolio (trades, balances, history of their own coins, gains), not general
+  market prices. 20 calls/hour (UNLIMITED 60); above that the account is
+  blocked.
+
+### Helper services
+
+- **Frankfurter API with ECB reference rates** (no key) [checked] MIT; name the
+  ECB as source and state that conversions are calculated.
+- **OpenFIGI** (no key, 25 calls/minute) [checked] maps ISIN, WKN and tickers
+  to each other. Identifiers are public domain, metadata MIT. Do not suggest a
+  connection to Bloomberg.
+
+## 5. Excluded
+
+Yahoo/yfinance (terms forbid automated retrieval; a cease-and-desist against
+the distributed open-source tool Stockdex was reported in November 2026,
+unverified), onvista (terms of 30.09.2025 and AGB §3.3 forbid any automated
+retrieval), finanzen.net, the Börse Frankfurt website, the ING price endpoint,
+Portfolio Performance's built-in price service, Stooq, wealthAPI/finAPI
+(business customers only), and any scraping of web pages, including through
+Firecrawl or Playwright.
+
+## 6. Portfolio, watchlists, supplied prices
+
+### 6.1 Purpose and portfolios
+
+- One source for the owner's holdings and watchlists. Every AI app connected
+  to palaia reads and maintains the same data through the add-on. An existing
+  import of trade confirmations outside palaia books into it through the write
+  tools, so there is only one portfolio truth.
+- Portfolios: any number per owner (for example "comdirect", "Crypto"), each
+  with a name, bank or broker (free text) and base currency.
+
+### 6.2 Transactions
+
+- The add-on stores transactions, not finished positions. Positions are
+  computed from them.
+- Fields: instrument (ISIN/WKN/ticker or coin), type, date, quantity, price,
+  currency, fees, taxes, note, and an optional external reference (for example
+  a confirmation ID).
+- The external reference is unique per portfolio. A second booking with the
+  same reference is refused and returns the existing transaction, so a second
+  import run books nothing twice.
+- Types: buy, sell, delivery in, delivery out, dividend/distribution,
+  split/reverse split, corporate action with a change of instrument.
+- Corporate action with a change of instrument (reverse split with a new ISIN,
+  renaming, exchange): links old and new instrument with date and ratio (for
+  example 10 old → 1 new). Open FIFO lots move to the new instrument with
+  converted quantity and unchanged total cost. History stays connected through
+  the link; queries on the new instrument include the time before.
+
+### 6.3 Positions and valuation
+
+- Method: FIFO per portfolio, fixed and documented, as German banks settle. A
+  buy opens a lot; a sell closes the oldest lots first.
+- Open position: quantity, open lots, cost (sum of open lots, also per unit),
+  current price and value, gain/loss absolute and in percent, share of the
+  portfolio, source and time of the price, flags from section 7.
+- Closed positions stay queryable: holding period, quantity, cost, proceeds,
+  fees, realised result. Partly closed positions too, per closed lot.
+- Holdings history: which instrument was held when, in which quantity and at
+  which cost, computed from the transactions. Prices for a valuation over time
+  are fetched from the service on demand and not stored.
+
+### 6.4 Supplied prices (instruments without a responsible service)
+
+- An agent or the add-on's bank part can supply a price, for example the
+  price per depot position from the bank's holdings (section 8).
+- Required fields: instrument, price, currency (unit as in section 7), source
+  (free text), timestamp of the price.
+- Display: clearly marked "supplied, not from a price service", with source
+  and age.
+- Precedence: a price from an active service always wins. A supplied price
+  counts only while no service has one.
+- The add-on never fetches supplied prices itself. The documentation
+  recommends no way that scrapes web pages.
+
+### 6.5 Watchlists
+
+- Any number, named. Each entry: instrument, note, optional target or stop
+  price.
+- Export: per entry the symbols of the active services and the ISIN, as CSV
+  and as a text list in TradingView's EXCHANGE:SYMBOL format. Whether
+  TradingView imports that list as is: [unchecked].
+- Price alerts through palaia's notifications: later stage.
+
+### 6.6 Common
+
+- Instruments are resolved once (ISIN/WKN/ticker/name via OpenFIGI and the
+  services' search) and stored with the entry, so every agent means the same
+  security.
+- Import and export as CSV in a documented format. Import profiles for
+  specific banks come later.
+- Storage: in the add-on's data area on the palaia host, separated per owner,
+  included in palaia's backup. No data leaves the host except price requests
+  for the stored instruments and the FinTS requests to the owner's banks.
+- Use: through the tools and a simple view in the palaia dashboard
+  (portfolios, positions, closed positions, watchlists, editing, CSV).
+
+## 7. Units and plausibility
+
+- quote, history and supplied prices carry the currency unit unambiguously:
+  ISO currency plus a marker for minor units (GBX = pence, ZAC = South African
+  cents, ILA = agorot). Each adapter normalises its service's notation (9.2,
+  step 3). A London listing that a service reports as "GBP" but delivers in
+  pence is recognised as GBX by a rule per service and exchange, and that rule
+  is tested per adapter.
+- The portfolio converts all values into its base currency (ECB reference
+  rates) and shows price, unit and exchange rate per position.
+- Plausibility: every valuation is checked against the last valuation price
+  of the same instrument. A jump above a threshold (default for example ±50 %
+  since the last valuation, adjustable per instrument type, higher for
+  leveraged products) is flagged and kept out of totals. Recorded corporate
+  actions (6.2) reset the reference value.
+- Totals (portfolio value, gain/loss) that include a flagged position or a
+  position without a price are themselves marked incomplete and name the
+  affected positions.
+
+## 8. Bank access over FinTS
+
+The research behind this section is in issue #3 (web research, not tested
+live).
+
+- **Scope:** balances, account transactions, depot holdings and, where the
+  bank offers them, depot transactions (buys, sells, income). Protocol FinTS
+  3.0 with PIN/TAN.
+- **Read-only by construction:** the add-on contains no payment segments at
+  all, not merely hidden ones.
+- **Bank PIN:** must be stored for unattended runs. It is a higher-value
+  secret than an API key; storage and display rules need a decision.
+- **Approval as a tool flow:** a fetch can return "approval needed in the
+  bank's app" and offers a way to continue, plus a signal to the owner (same
+  need as byte5ai/palaia-browser#2). Some banks need approval for every login and
+  fetch; others use a 90-day exemption. Unattended daily runs work only for
+  banks with that exemption.
+- **Untrusted content:** booking texts are free text written by third
+  parties; the `network` permission framing from byte5ai/palaia#802 applies.
+- **Bank quirks:** One bank's server behaves differently (multiple TAN prompts
+  beyond a 90-day range, zero values reported); per-bank adapters are likely.
+- **Not available over FinTS:** settlement PDFs for securities trades at most
+  banks, and with them tax details.
+- **Into the portfolio:**
+  - depot holdings supply prices per position (6.4), marked with the bank as
+    source;
+  - holdings are compared with the portfolio and differences offered as a
+    proposal ("bank reports 120 units, portfolio has 100"), never as a silent
+    overwrite;
+  - depot transactions are offered as bookings with the bank's reference as
+    external reference (6.2), so a repeated fetch books nothing twice.
+- **Product registration:** every FinTS client needs a product ID from
+  Deutsche Kreditwirtschaft (free form at fints.org; reported wait: a few
+  weeks). Banks reject unregistered clients. byte5 registers the add-on once;
+  every install uses that ID. File it early.
+- **Library:** hbci4java (most complete, Java, LGPL) or python-fints plus an own
+  parser for depot transactions (leaner, Python). Comparison in issue #3.
+
+## 9. Architecture
+
+### 9.0 Frame
+
+- Container add-on with an MCP endpoint, installed through the palaia
+  catalog, like byte5ai/palaia-browser.
+- Settings through the configuration schema: which services are active and in
+  which order they are asked; which banks are connected. Keys and the bank PIN
+  are secret settings in palaia, per owner, never a file in the container.
+
+### 9.1 Standard models (pattern taken from OpenBB)
+
+- Each market data tool (search_instrument, quote, history, fx_convert,
+  crypto_quote, crypto_history) has exactly one standard model: fixed
+  parameters and fixed result fields, as a schema in code.
+- Each adapter maps its service onto that model and may add its own extra
+  fields, marked as the service's extras. There is no tool per service.
+- Which services can serve a tool follows from which active adapter
+  implements the model.
+
+### 9.2 Each adapter in three steps (OpenBB: transform–extract–transform)
+
+1. Validate the request and translate it into the service's parameters
+   (symbol, exchange, interval, period).
+2. Fetch the raw data. Only this step talks to the service, and it enforces
+   rate limits and caching rules.
+3. Validate the result row by row and bring it into the standard model,
+   including normalisation of unit (section 7), time zone and required
+   notices. A row that fails validation is dropped and reported as a warning,
+   never taken over silently.
+
+Each adapter is tested against recorded responses of its service, without a
+live call; the unit rules from section 7 are covered there.
+
+### 9.3 Result envelope and credentials
+
+- Every tool answers in the same envelope: `data` (per standard model),
+  `provider`, `warnings` (dropped rows, quota nearly used, flags from section
+  7), `metadata` (fetch time, delay, required notices, extra fields).
+- Each adapter declares its credentials. Before a fetch they are checked; if
+  something is missing, the tool says so clearly ("EODHD: key missing, enter it
+  in the add-on's settings") instead of failing with the service's error.
+- Tool `coverage`: which active services serve which tools, markets and
+  instrument types, and which credentials are missing, so the agent can check
+  beforehand whether a request can work.
+
+### 9.4 Tools
+
+| Group | Tools |
+|---|---|
+| Market data | `coverage`, `search_instrument`, `quote`, `history`, `indicators` (SMA, EMA, RSI, MACD, Bollinger, ATR … computed from the fetched history; own implementation of the standard formulas, nothing taken from TradingView/Pine), `fx_convert`, `crypto_quote`, `crypto_history`, `crypto_portfolio` (CoinTracking) |
+| Portfolio | `portfolio_list`, `portfolio_closed`, `portfolio_holdings_history`, `portfolio_add_transaction`, `portfolio_edit_transaction`, `portfolio_delete_transaction`, `portfolio_transactions`, `portfolio_corporate_action`, `portfolio_import_csv`, `portfolio_export_csv`, `price_supply` |
+| Watchlists | `watchlist_list`, `watchlist_add`, `watchlist_remove`, `watchlist_edit`, `watchlist_export` |
+| Bank | `bank_accounts`, `bank_transactions`, `bank_depot_holdings`, `bank_depot_transactions`, `bank_continue` (after approval in the bank's app), `bank_sync_proposals` (differences to the portfolio) |
+
+- Tool groups can be switched off one by one in the settings. Together with
+  palaia's profiles, which hide tools per path (SPEC-105), this keeps the
+  agent's tool list small. palaia's gateway has no tool search like OpenBB's
+  (a few discovery tools in front of the whole catalogue); with about 30 tools
+  it is not needed.
+- Write tools report exactly what they changed. Deleting needs the ID of the
+  transaction or entry, never a search by name.
+- If no active service covers a security, the tool says so clearly instead of
+  silently using another source. In the portfolio the position then has no
+  current value (or a supplied price) and is flagged.
+
+### 9.5 Relation to OpenBB
+
+- OpenBB (Apache-2.0 since V5 of 30.09.2026, own MCP server) is the model for
+  9.1–9.3, not the base: OpenBB still ships adapters that scrape web pages; its
+  MCP server documentation uses `openbb-yfinance` as an install example. OpenBB
+  as a whole does not meet the admission rules.
+- Adapters are modules in this repository, not separately installable
+  packages. Adding or removing a service is one pull request carrying the
+  result of the check under 3b.
+
+## 10. Deliveries
+
+1. **Market data:** `coverage`, `search_instrument`, `quote`, `history`,
+   `indicators`, `fx_convert`, `crypto_quote`, `crypto_history`,
+   `crypto_portfolio`, with standard models, result envelope, credential
+   check, unit normalisation (section 7) and the activation notices (3d).
+   Adapters in this delivery: all [checked] ones that meet the admission
+   rules; the others once their terms are checked.
+2. **Portfolio, supplied prices and watchlists:** sections 6 and 7 complete,
+   dashboard view.
+3. **Bank access:** section 8. Depends on the product registration, which is
+   filed at the start because of its lead time.
+4. **Later:** price alerts, import profiles per bank, further services
+   (Interactive Brokers, exchange files if cleared).
+
+## 11. Open questions
+
+- Does the principle "byte5 ships only software; data is fetched under the
+  owner's contract" hold legally for all services with a key? Is there a case
+  where byte5 is liable anyway?
+- May the exchanges' delayed data files be fetched automatically? Does
+  Deutsche Börse's §10 (use in AI) also apply to delayed data?
+- Check the terms of the [unchecked] services, especially clauses on AI and
+  LLMs.
+- How are German leveraged products covered permanently, beyond supplied
+  prices from the bank?
+- palaia with several users: can keys, bank PINs, portfolios and watchlists be
+  separated cleanly per user inside the add-on?
+- Bank PIN: storage and display rules.
+- FinTS library: hbci4java or python-fints.
+- Product registration: who files it, under which product name?
+- Tax figures: deliberately not in the first step. The data from 6.3 (FIFO,
+  closed lots) would be the basis if they come later.
