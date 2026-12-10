@@ -13,7 +13,7 @@ result.
 | [openfigi](openfigi.md) | optional | allowed, notices | 2026-12-10 |
 | [kraken](kraken.md) | none | allowed for personal use | 2026-12-10 |
 | [eodhd](eodhd.md) | required | allowed for personal use | 2026-12-10 |
-| [coinmarketcap](coinmarketcap.md) | required | allowed for personal use | 2026-12-10 |
+| [coinmarketcap](coinmarketcap.md) | optional | allowed for personal use; keyless without storage | 2026-12-10 |
 | [cointracking](cointracking.md) | key and secret | allowed, owner's own data | 2026-12-10 |
 
 Services not yet checked are tracked in byte5ai/palaia-finance#10.
