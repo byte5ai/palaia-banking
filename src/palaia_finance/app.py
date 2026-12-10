@@ -1,0 +1,227 @@
+"""Builds the add-on from its settings: the active adapters, the router and
+the market data tools."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import date
+from typing import Any
+
+import httpx
+
+from . import indicators as ind
+from .adapters import ALL_ADAPTERS
+from .adapters.base import Adapter
+from .envelope import Envelope, Warning_
+from .models import (
+    CryptoHistoryRequest,
+    CryptoPortfolioRequest,
+    CryptoQuoteRequest,
+    FxRequest,
+    HistoryRequest,
+    IndicatorRequest,
+    IndicatorSeries,
+    QuoteRequest,
+    SearchRequest,
+)
+from .router import Router
+from .settings import Settings, load
+
+USER_AGENT = "palaia-finance (self-hosted palaia add-on)"
+
+
+def make_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        timeout=httpx.Timeout(20.0, connect=10.0),
+        headers={"User-Agent": USER_AGENT},
+        follow_redirects=False,
+    )
+
+
+@dataclass
+class FinanceApp:
+    settings: Settings
+    router: Router
+    adapters: dict[str, type[Adapter]]
+
+    # ------------------------------------------------------------------ tools
+
+    def coverage(self) -> dict[str, Any]:
+        active_names = [a.name for a in self.router.active]
+        services = []
+        for name, cls in self.adapters.items():
+            active = name in active_names
+            env = self.settings.env
+            missing = [
+                c.label for c in cls.credentials if c.required and not env.get(c.env, "").strip()
+            ]
+            services.append(
+                {
+                    "service": name,
+                    "title": cls.title,
+                    "active": active,
+                    "order": active_names.index(name) + 1 if active else None,
+                    "missing_credentials": missing,
+                    "ready": active and not missing,
+                    "tools": list(cls.coverage.tools),
+                    "markets": cls.coverage.markets,
+                    "instrument_types": list(cls.coverage.instrument_types),
+                    "limits": cls.coverage.limits,
+                    "notices": list(cls.notices),
+                    "terms_check": cls.terms_doc,
+                }
+            )
+        by_tool: dict[str, list[str]] = {}
+        for tool in (
+            "search_instrument",
+            "quote",
+            "history",
+            "fx_convert",
+            "crypto_quote",
+            "crypto_history",
+            "crypto_portfolio",
+        ):
+            by_tool[tool] = [
+                a.name for a in self.router.active if a.serves(tool) and not a.missing_credentials()
+            ]
+        by_tool["indicators"] = sorted(set(by_tool["history"]) | set(by_tool["crypto_history"]))
+        return Envelope(
+            data={"services": services, "ready_services_per_tool": by_tool},
+            provider="palaia-finance",
+            warnings=self.router.settings_warnings,
+        ).model_dump(mode="json")
+
+    async def search_instrument(self, request: SearchRequest) -> dict[str, Any]:
+        env = await self.router.run(
+            "search_instrument", request, what=f"instrument search for {request.query!r}"
+        )
+        return env.model_dump(mode="json")
+
+    async def quote(self, request: QuoteRequest) -> dict[str, Any]:
+        env = await self.router.run(
+            "quote", request, what=f"quote for {request.instrument.label()}"
+        )
+        return env.model_dump(mode="json")
+
+    async def history(self, request: HistoryRequest) -> dict[str, Any]:
+        env = await self.router.run(
+            "history", request, what=f"price history for {request.instrument.label()}"
+        )
+        return env.model_dump(mode="json")
+
+    async def fx_convert(self, request: FxRequest) -> dict[str, Any]:
+        env = await self.router.run(
+            "fx_convert",
+            request,
+            what=f"conversion {request.from_currency} → {request.to_currency}",
+        )
+        return env.model_dump(mode="json")
+
+    async def crypto_quote(self, request: CryptoQuoteRequest) -> dict[str, Any]:
+        env = await self.router.run(
+            "crypto_quote", request, what=f"quote for {request.coin} in {request.vs_currency}"
+        )
+        return env.model_dump(mode="json")
+
+    async def crypto_history(self, request: CryptoHistoryRequest) -> dict[str, Any]:
+        env = await self.router.run(
+            "crypto_history",
+            request,
+            what=f"price history for {request.coin} in {request.vs_currency}",
+        )
+        return env.model_dump(mode="json")
+
+    async def crypto_portfolio(self, request: CryptoPortfolioRequest) -> dict[str, Any]:
+        env = await self.router.run(
+            "crypto_portfolio", request, what=f"crypto portfolio ({request.view})"
+        )
+        return env.model_dump(mode="json")
+
+    async def indicators(self, request: IndicatorRequest) -> dict[str, Any]:
+        """Fetch the history through the active services, then compute the
+        indicator locally (own implementation of the standard formulas)."""
+        if (request.instrument is None) == (request.coin is None):
+            return Envelope(
+                error="Name either an instrument (ISIN or symbol) or a coin, not both."
+            ).model_dump(mode="json")
+        try:
+            params = ind.resolve_params(request.indicator, request.params)
+        except ValueError as exc:
+            return Envelope(error=str(exc)).model_dump(mode="json")
+        start = request.start or ind.default_start(
+            request.indicator, params, request.end or date.today(), request.interval
+        )
+        if request.instrument is not None:
+            hist_req: Any = HistoryRequest(
+                instrument=request.instrument,
+                start=start,
+                end=request.end,
+                interval=request.interval,
+            )
+            env = await self.router.run(
+                "history", hist_req, what=f"price history for {request.instrument.label()}"
+            )
+            source = request.instrument.label()
+        else:
+            hist_req = CryptoHistoryRequest(
+                coin=request.coin or "",
+                vs_currency=request.vs_currency,
+                start=start,
+                end=request.end,
+                interval=request.interval,
+            )
+            env = await self.router.run(
+                "crypto_history",
+                hist_req,
+                what=f"price history for {request.coin} in {request.vs_currency}",
+            )
+            source = f"{request.coin} in {request.vs_currency}"
+        if env.data is None:
+            return env.model_dump(mode="json")
+        bars = env.data["bars"]
+        try:
+            points = ind.compute(request.indicator, params, bars)
+        except ValueError as exc:
+            env.data = None
+            env.error = str(exc)
+            return env.model_dump(mode="json")
+        env.data = IndicatorSeries(
+            indicator=request.indicator,
+            params=params,
+            source=f"{source}, {request.interval}",
+            points=points,
+        ).model_dump(mode="json")
+        return env.model_dump(mode="json")
+
+
+def build(
+    env: dict[str, str],
+    client: httpx.AsyncClient,
+    adapters: dict[str, type[Adapter]] | None = None,
+    factory: Callable[[type[Adapter], dict[str, str], httpx.AsyncClient], Adapter] | None = None,
+) -> FinanceApp:
+    adapters = dict(ALL_ADAPTERS if adapters is None else adapters)
+    settings = load(env, set(adapters))
+    make = factory or (lambda cls, e, c: cls(e, c))
+    active = [make(adapters[name], settings.env, client) for name in settings.services]
+    inactive = [cls for name, cls in adapters.items() if name not in settings.services]
+    warnings: list[Warning_] = []
+    if settings.unknown_services:
+        warnings.append(
+            Warning_(
+                code="settings",
+                message=(
+                    "Unknown services in the add-on's settings, ignored: "
+                    + ", ".join(settings.unknown_services)
+                    + ". Known: "
+                    + ", ".join(adapters)
+                    + "."
+                ),
+            )
+        )
+    return FinanceApp(
+        settings=settings,
+        router=Router(active, inactive, warnings),
+        adapters=adapters,
+    )

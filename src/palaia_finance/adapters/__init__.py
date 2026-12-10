@@ -1,0 +1,9 @@
+"""The adapters, one module per service. A service is added or removed with
+one pull request that carries the result of its terms check (plan 3b, 9.5)."""
+
+from __future__ import annotations
+
+from .base import Adapter
+
+#: Every adapter the add-on ships, by service id.
+ALL_ADAPTERS: dict[str, type[Adapter]] = {}

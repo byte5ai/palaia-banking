@@ -1,0 +1,247 @@
+"""The MCP server: streamable HTTP on :8940/mcp, as palaia's add-on
+supervisor expects (ADR-008)."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Awaitable, Callable
+from datetime import date
+from typing import Any
+
+from mcp.server.mcpserver import MCPServer
+from mcp_types import ToolAnnotations
+from pydantic import ValidationError
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+
+from . import __version__
+from .app import FinanceApp, build, make_client
+from .envelope import Envelope
+from .models import (
+    CryptoHistoryRequest,
+    CryptoPortfolioRequest,
+    CryptoQuoteRequest,
+    FxRequest,
+    HistoryRequest,
+    IndicatorName,
+    IndicatorRequest,
+    InstrumentRef,
+    InstrumentType,
+    Interval,
+    QuoteRequest,
+    SearchRequest,
+)
+
+PORT = 8940
+PATH = "/mcp"
+
+INSTRUCTIONS = """\
+Market data for securities and crypto assets, fetched from the services the \
+owner activated in this add-on's settings, under the owner's own contracts. \
+Every tool answers in the same envelope: data, provider (the service that \
+answered), warnings, metadata (fetch time, delay, required notices) and error. \
+Call `coverage` first to see which services are active and ready for which \
+tools. Pass the notices in metadata on when you show the data. Prices carry \
+`currency` (ISO code) and `unit` (the same code, or GBX/ZAC/ILA for pence, \
+South African cents, agorot). Securities are named by ISIN, or by symbol with \
+an optional exchange as ISO 10383 MIC (XETR = Xetra, XFRA = Frankfurt, XSTU = \
+Stuttgart, XLON = London, XNAS = Nasdaq, XNYS = NYSE).\
+"""
+
+READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True)
+
+
+def _ref(isin: str | None, symbol: str | None, exchange: str | None) -> InstrumentRef:
+    if not isin and not symbol:
+        raise ValueError("Name the security by isin or by symbol.")
+    return InstrumentRef(
+        isin=isin.strip().upper() if isin else None,
+        symbol=symbol.strip() if symbol else None,
+        exchange=exchange.strip().upper() if exchange else None,
+    )
+
+
+async def _guard(call: Callable[[], Awaitable[dict[str, Any]]]) -> dict[str, Any]:
+    """Turn invalid arguments into an envelope with a readable error."""
+    try:
+        return await call()
+    except (ValidationError, ValueError) as exc:
+        if isinstance(exc, ValidationError):
+            msgs = "; ".join(
+                f"{'.'.join(str(p) for p in e['loc']) or 'value'}: {e['msg']}" for e in exc.errors()
+            )
+        else:
+            msgs = str(exc)
+        return Envelope(error=f"Invalid arguments: {msgs}").model_dump(mode="json")
+
+
+def create_server(app: FinanceApp) -> MCPServer:
+    server = MCPServer(
+        name="palaia-finance",
+        title="palaia finance",
+        instructions=INSTRUCTIONS,
+        version=__version__,
+    )
+
+    @server.tool(annotations=READ_ONLY)
+    async def coverage() -> dict[str, Any]:
+        """Which services are active and ready, which tools, markets and
+        instrument types each serves, their plan limits and required notices,
+        and which credentials are missing."""
+        return app.coverage()
+
+    @server.tool(annotations=READ_ONLY)
+    async def search_instrument(
+        query: str, type: InstrumentType | None = None, limit: int = 10
+    ) -> dict[str, Any]:
+        """Find securities by name, ticker, ISIN or WKN. Returns symbol,
+        name, ISIN, FIGI, exchange (MIC), currency and type per match."""
+        return await _guard(
+            lambda: app.search_instrument(SearchRequest(query=query, type=type, limit=limit))
+        )
+
+    @server.tool(annotations=READ_ONLY)
+    async def quote(
+        isin: str | None = None, symbol: str | None = None, exchange: str | None = None
+    ) -> dict[str, Any]:
+        """Current (or latest available) price of a security, with unit,
+        time, delay and previous close."""
+        return await _guard(
+            lambda: app.quote(QuoteRequest(instrument=_ref(isin, symbol, exchange)))
+        )
+
+    @server.tool(annotations=READ_ONLY)
+    async def history(
+        isin: str | None = None,
+        symbol: str | None = None,
+        exchange: str | None = None,
+        start: date | None = None,
+        end: date | None = None,
+        interval: Interval = "1d",
+    ) -> dict[str, Any]:
+        """Price history (open, high, low, close, adjusted close, volume) of
+        a security, fetched from the service on demand."""
+        return await _guard(
+            lambda: app.history(
+                HistoryRequest(
+                    instrument=_ref(isin, symbol, exchange),
+                    start=start,
+                    end=end,
+                    interval=interval,
+                )
+            )
+        )
+
+    @server.tool(annotations=READ_ONLY)
+    async def indicators(
+        indicator: IndicatorName,
+        isin: str | None = None,
+        symbol: str | None = None,
+        exchange: str | None = None,
+        coin: str | None = None,
+        vs_currency: str = "EUR",
+        params: dict[str, float] | None = None,
+        start: date | None = None,
+        end: date | None = None,
+        interval: Interval = "1d",
+    ) -> dict[str, Any]:
+        """Technical indicator computed from the fetched history: sma, ema
+        (period), rsi (period), macd (fast, slow, signal), bollinger (period,
+        stddev), atr (period). For a security give isin or symbol; for a
+        crypto asset give coin."""
+        instrument = _ref(isin, symbol, exchange) if (isin or symbol) else None
+        return await _guard(
+            lambda: app.indicators(
+                IndicatorRequest(
+                    instrument=instrument,
+                    coin=coin,
+                    vs_currency=vs_currency,
+                    indicator=indicator,
+                    params=params or {},
+                    start=start,
+                    end=end,
+                    interval=interval,
+                )
+            )
+        )
+
+    @server.tool(annotations=READ_ONLY)
+    async def fx_convert(
+        from_currency: str,
+        to_currency: str,
+        amount: float = 1.0,
+        on_date: date | None = None,
+    ) -> dict[str, Any]:
+        """Convert an amount between currencies at the reference rate of a
+        day (today's latest if no date)."""
+        return await _guard(
+            lambda: app.fx_convert(
+                FxRequest(
+                    amount=amount,
+                    from_currency=from_currency,
+                    to_currency=to_currency,
+                    on_date=on_date,
+                )
+            )
+        )
+
+    @server.tool(annotations=READ_ONLY)
+    async def crypto_quote(coin: str, vs_currency: str = "EUR") -> dict[str, Any]:
+        """Current price of a crypto asset (BTC, ETH, …) in a currency."""
+        return await _guard(
+            lambda: app.crypto_quote(
+                CryptoQuoteRequest(coin=coin.strip().upper(), vs_currency=vs_currency.upper())
+            )
+        )
+
+    @server.tool(annotations=READ_ONLY)
+    async def crypto_history(
+        coin: str,
+        vs_currency: str = "EUR",
+        start: date | None = None,
+        end: date | None = None,
+        interval: Interval = "1d",
+    ) -> dict[str, Any]:
+        """Price history of a crypto asset in a currency."""
+        return await _guard(
+            lambda: app.crypto_history(
+                CryptoHistoryRequest(
+                    coin=coin.strip().upper(),
+                    vs_currency=vs_currency.upper(),
+                    start=start,
+                    end=end,
+                    interval=interval,
+                )
+            )
+        )
+
+    @server.tool(annotations=READ_ONLY)
+    async def crypto_portfolio(view: str = "balances") -> dict[str, Any]:
+        """The owner's own crypto portfolio as CoinTracking computes it:
+        "balances" (holdings per coin) or "gains" (realised and unrealised
+        gains per coin). Needs CoinTracking's API key in the settings."""
+        return await _guard(
+            lambda: app.crypto_portfolio(CryptoPortfolioRequest.model_validate({"view": view}))
+        )
+
+    @server.custom_route("/healthz", methods=["GET"])
+    async def healthz(_: Request) -> JSONResponse:
+        return JSONResponse({"status": "ok", "version": __version__})
+
+    return server
+
+
+def main() -> None:
+    client = make_client()
+    app = build(dict(os.environ), client)
+    server = create_server(app)
+    server.run(
+        "streamable-http",
+        host="0.0.0.0",  # noqa: S104 - reachable only on the supervisor's add-on network
+        port=PORT,
+        streamable_http_path=PATH,
+    )
+
+
+if __name__ == "__main__":
+    main()
