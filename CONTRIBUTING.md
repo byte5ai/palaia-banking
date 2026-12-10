@@ -1,8 +1,9 @@
-# Contributing to the palaia online banking add-on
+# Contributing to the palaia finance add-on
 
-This repository will hold palaia's online banking add-on: a container image
-that palaia's add-on supervisor runs and that gives the owner's AI access to
-their online banking. palaia itself, including the supervisor and the add-on
+This repository will hold palaia's finance add-on: a container image that
+palaia's add-on supervisor runs and that gives the owner's AI market data,
+an integrated portfolio with watchlists, and read-only access to their bank
+accounts and depots. The plan is in [docs/plan.md](docs/plan.md). palaia itself, including the supervisor and the add-on
 index, lives in [byte5ai/palaia](https://github.com/byte5ai/palaia); the
 browser add-on in [byte5ai/palaia-browser](https://github.com/byte5ai/palaia-browser)
 shows the layout an add-on repository follows.
@@ -14,8 +15,8 @@ together with its build, its smoke test and the `ci.yml` workflow whose
 ## Development setup
 
 ```bash
-git clone https://github.com/byte5ai/palaia-banking.git
-cd palaia-banking
+git clone https://github.com/byte5ai/palaia-finance.git
+cd palaia-finance
 script/setup      # the git hooks in .hooks/
 ```
 
