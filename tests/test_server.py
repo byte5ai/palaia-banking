@@ -53,3 +53,14 @@ async def test_coverage_answers_without_services():
     assert out["provider"] == "palaia-finance"
     assert out["data"]["services"] == []
     assert out["warnings"][0]["code"] == "settings"
+
+
+def test_request_urls_with_keys_never_reach_the_log(caplog):
+    import logging
+
+    from palaia_finance.server import quiet_request_logs
+
+    quiet_request_logs()
+    with caplog.at_level(logging.INFO):
+        logging.getLogger("httpx").info("HTTP Request: GET https://eodhd.com/api/x?api_token=k")
+    assert "api_token" not in caplog.text
