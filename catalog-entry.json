@@ -19,9 +19,9 @@
     "properties": {
       "services": {
         "type": "string",
-        "default": "frankfurter, openfigi, kraken",
+        "default": "frankfurter, openfigi, kraken, coinmarketcap",
         "title": "Market data services",
-        "description": "The services the add-on asks, in this order, separated by commas. Without a key: frankfurter (ECB exchange rates), openfigi (find stocks and ETFs by name, ISIN or WKN), kraken (crypto prices and history). With a key, entered below: eodhd (stock and ETF prices and history), coinmarketcap (crypto prices), cointracking (your own CoinTracking portfolio)."
+        "description": "The services the add-on asks, in this order, separated by commas. Without a key: frankfurter (ECB exchange rates), openfigi (find stocks and ETFs by name, ISIN or WKN), kraken (crypto prices and history for coins traded on Kraken), coinmarketcap (prices of nearly every coin; better with a key, entered below). With a key: eodhd (stock and ETF prices and history), cointracking (your own CoinTracking portfolio)."
       },
       "eodhd_api_key": {
         "type": "secret",
@@ -30,8 +30,8 @@
       },
       "coinmarketcap_api_key": {
         "type": "secret",
-        "title": "CoinMarketCap API key",
-        "description": "For the service coinmarketcap. Personal use only: the data is for you alone, may not be passed on, and the key may not be shared. The free Basic plan allows 15,000 call credits a month (one per price) and 50 calls a minute, plenty for crypto prices."
+        "title": "CoinMarketCap API key (optional)",
+        "description": "For the service coinmarketcap, which also works without a key through CoinMarketCap's public API (personal, non-commercial use; prices may not be stored). With a key the API terms apply: personal use only, the data may not be passed on, the key may not be shared. The free Basic plan allows 15,000 call credits a month (one per price) and 50 calls a minute."
       },
       "cointracking_api_key": {
         "type": "secret",

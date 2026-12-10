@@ -56,7 +56,7 @@ docker run -d --name "$NAME" --network "$NET" --init \
   --cap-drop ALL --security-opt no-new-privileges --read-only \
   --tmpfs /tmp:rw,nosuid,nodev,size=512m --shm-size 256m \
   --memory 1g --memory-swap 1g --pids-limit 512 --ipc private \
-  -e SERVICES="frankfurter, openfigi, kraken, nosuchservice" \
+  -e SERVICES="frankfurter, openfigi, kraken, coinmarketcap, nosuchservice" \
   -e EODHD_API_KEY="$SECRET_PROBE" \
   -v "$VOL:/data" "$IMAGE" >/dev/null
 wait_healthy
