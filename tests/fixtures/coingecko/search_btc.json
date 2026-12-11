@@ -1,0 +1,45 @@
+{
+  "coins": [
+    {
+      "id": "bitcoin",
+      "name": "Bitcoin",
+      "api_symbol": "bitcoin",
+      "symbol": "BTC",
+      "market_cap_rank": 1,
+      "thumb": "https://example.invalid/thumb/bitcoin.png",
+      "large": "https://example.invalid/large/bitcoin.png"
+    },
+    {
+      "id": "wrapped-bitcoin",
+      "name": "Wrapped Bitcoin",
+      "api_symbol": "wrapped-bitcoin",
+      "symbol": "WBTC",
+      "market_cap_rank": 20,
+      "thumb": "https://example.invalid/thumb/wbtc.png",
+      "large": "https://example.invalid/large/wbtc.png"
+    },
+    {
+      "id": "example-btc-fork",
+      "name": "Example BTC Fork",
+      "api_symbol": "example-btc-fork",
+      "symbol": "BTC",
+      "market_cap_rank": 900,
+      "thumb": "https://example.invalid/thumb/fork.png",
+      "large": "https://example.invalid/large/fork.png"
+    },
+    {
+      "id": "example-btc-unranked",
+      "name": "Example BTC Unranked",
+      "api_symbol": "example-btc-unranked",
+      "symbol": "btc",
+      "market_cap_rank": null,
+      "thumb": "https://example.invalid/thumb/unranked.png",
+      "large": "https://example.invalid/large/unranked.png"
+    }
+  ],
+  "rwas": [],
+  "exchanges": [],
+  "icos": [],
+  "categories": [],
+  "nfts": []
+}

@@ -42,7 +42,12 @@ works with `frankfurter, openfigi, kraken, coinmarketcap`.
 | `kraken` | none | `crypto_quote`, `crypto_history` | [personal use](docs/providers/kraken.md) |
 | `eodhd` | EODHD API key | `search_instrument`, `quote`, `history` | [personal use](docs/providers/eodhd.md) |
 | `coinmarketcap` | optional | `crypto_quote` | [personal use](docs/providers/coinmarketcap.md) |
+| `coingecko` | optional (free Demo key) | `crypto_quote`, `crypto_history` | [attribution, no storage](docs/providers/coingecko.md) |
 | `cointracking` | CoinTracking API key and secret | `crypto_portfolio` | [your own data](docs/providers/cointracking.md) |
+
+`coingecko` is not active by default: add it to the setting if you want it.
+Without a key it uses CoinGecko's keyless API, which is only for occasional
+requests, not for scheduled polling; a free Demo key lifts that.
 
 To use a keyed service, add its name to the setting and enter its key; the
 keys are stored in palaia's secret store. Each service's plan limits are

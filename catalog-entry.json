@@ -21,7 +21,7 @@
         "type": "string",
         "default": "frankfurter, openfigi, kraken, coinmarketcap",
         "title": "Market data services",
-        "description": "The services the add-on asks, in this order, separated by commas. Without a key: frankfurter (ECB exchange rates), openfigi (find stocks and ETFs by name, ISIN or WKN), kraken (crypto prices and history for coins traded on Kraken), coinmarketcap (prices of nearly every coin; better with a key, entered below). With a key: eodhd (stock and ETF prices and history), cointracking (your own CoinTracking portfolio)."
+        "description": "The services the add-on asks, in this order, separated by commas. Without a key: frankfurter (ECB exchange rates), openfigi (find stocks and ETFs by name, ISIN or WKN), kraken (crypto prices and history for coins traded on Kraken), coinmarketcap (prices of nearly every coin; better with a key, entered below). Add only if you want it: coingecko (prices and daily close prices of nearly every coin; without a key only for occasional requests, a free Demo key entered below is recommended). With a key: eodhd (stock and ETF prices and history), cointracking (your own CoinTracking portfolio)."
       },
       "eodhd_api_key": {
         "type": "secret",
@@ -32,6 +32,11 @@
         "type": "secret",
         "title": "CoinMarketCap API key (optional)",
         "description": "For the service coinmarketcap, which also works without a key through CoinMarketCap's public API (personal, non-commercial use; prices may not be stored). With a key the API terms apply: personal use only, the data may not be passed on, the key may not be shared. The free Basic plan allows 15,000 call credits a month (one per price) and 50 calls a minute."
+      },
+      "coingecko_api_key": {
+        "type": "secret",
+        "title": "CoinGecko Demo API key (optional)",
+        "description": "For the service coingecko. Without a key it uses CoinGecko's keyless API, which is meant for testing: about 5 calls a minute shared by the host, not for scheduled polling. The free Demo key allows 10,000 calls a month and 100 a minute. Every result carries the line \"Powered by Coingecko\", which must be shown with the data; CoinGecko data may not be stored. History: daily close prices of the last 365 days."
       },
       "cointracking_api_key": {
         "type": "secret",
