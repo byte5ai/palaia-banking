@@ -121,6 +121,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # Build provenance for the published image (GitHub artifact attestation).
+      id-token: write
+      attestations: write
     steps:
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -134,6 +137,7 @@ jobs:
 
       # Idempotent: an existing :<version> is kept, only its digest is shown.
       - name: Create ${{ env.IMAGE }}:<version>
+        id: manifest
         env:
           VERSION: ${{ needs.validate.outputs.version }}
         run: |
@@ -146,7 +150,18 @@ jobs:
               "${IMAGE}:${VERSION}-arm64"
           fi
           digest=$(docker buildx imagetools inspect "${IMAGE}:${VERSION}" --format '{{json .Manifest.Digest}}' | tr -d '"')
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
           {
             echo "### ${IMAGE}:${VERSION}"
             echo "Digest (palaia's add-on index pins this, never the tag): \`${digest}\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # Signed build provenance for the multi-arch image, stored with GitHub
+      # and pushed to the registry next to it. Verify with
+      # `gh attestation verify oci://<image>@<digest> -R byte5ai/palaia-finance`.
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.manifest.outputs.digest }}
+          push-to-registry: true
