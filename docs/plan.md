@@ -319,6 +319,64 @@ live).
     may no longer use FinTS for payment accounts. palaia is software the
     owner runs for their own accounts, not such a service offered to others
     (our reading, not legal advice).
+- **How the number gets into the official image** (proposed, not built
+  yet; how other projects handle it is listed below):
+  - it lives only as a GitHub Actions secret in a protected environment
+    `release`, which only the release workflow (tag `v*` on `main`) can read.
+    Pull request and fork builds never see it; GitHub masks it in logs;
+  - the Dockerfile reads it through a BuildKit secret mount
+    (`RUN --mount=type=secret,...`), never as `ARG`/`--build-arg`, `ENV` or
+    label: build arguments are visible to anyone through `docker history`
+    and the image config;
+  - it is written into the package in an encoded form, so neither the image
+    metadata nor a plain-text search over the files shows it, and it never
+    appears in logs, tool results or error messages (tests check this, as
+    they do for API keys);
+  - honest limit: the image on ghcr.io is public, and whoever unpacks it and
+    reads the code can recover the number. That is the same level of
+    protection as a compiled closed-source program, which SIZ's condition
+    "not openly visible" allows; it is not secrecy;
+  - whoever builds the image from source gets no number and enters their own
+    in the secret setting `fints_product_id`. A set value takes precedence
+    over the built-in one. Without either, the bank tools say that this build
+    has no product registration and how to get one, and contact no bank.
+- **How others handle it** (checked 2026-12-11):
+  - python-fints shipped a built-in default number until 3.x. Deutsche
+    Kreditwirtschaft asked the maintainers to stop because it "undermines the
+    whole point of the product registration"; since 4.0 every application
+    must pass its own (docs, "Upgrading from 3.x to 4.x");
+  - hbci4java carries a number in its public source, labelled "only for
+    testing, can be blocked by Deutsche Kreditwirtschaft at any time";
+  - GnuCash sets its number openly in its public source (since 2019);
+  - KassenSturz (open source, AqBanking) keeps it out of source, CI and
+    builds entirely; a tester types it at run time, and shipping it in
+    official builds waits for the registration office's answer;
+  - OpenBB has no FinTS and no product registration; every data key is the
+    user's own (`user_settings.json` or environment variables).
+  Only the build-secret approach fits SIZ's conditions for our number; the
+  open-source examples that publish theirs predate or ignore those
+  conditions.
+
+### 8.1 Who uses an install
+
+FinTS is meant for software the account holder runs for their own accounts.
+palaia has exactly one owner per install: there are no human user accounts
+(SPEC-401 excludes them), connections, agents and Telegram grants all belong
+to that owner, and the hub passes no caller identity to an add-on. The add-on
+therefore cannot keep two people's data apart inside one install, and does
+not try to.
+
+| Case | Allowed | Why |
+| --- | --- | --- |
+| One person, their own install, their own accounts | yes | the owner's own software |
+| Joint account of the owner with someone else | yes | a payment account may be in several names (§ 1 (17) ZAG); the owner is an account holder |
+| Several people, each with their own install | yes | each install is the first case |
+| Owner enters another person's bank login in their install | not supported | everyone with access to the install sees that person's data, PIN included; the add-on says so in the setup and docs |
+| Someone runs installs or one install for other people's accounts as a service (business, hosting provider, employer) | no | that is an account information service (§ 1 (34) ZAG), which needs BaFin registration when run commercially (§ 34 ZAG) and may not use FinTS for payment accounts (SIZ's conditions) |
+
+The legal reading in this table is ours, not legal advice. Managed hosting,
+where a provider runs the owner's install but only the owner holds the bank
+login, is an open question (section 11).
 - **Library:** hbci4java (most complete, Java, LGPL) or python-fints plus an own
   parser for depot transactions (leaner, Python). Comparison in issue #3.
 
@@ -424,17 +482,16 @@ live call; the unit rules from section 7 are covered there.
   LLMs.
 - How are German leveraged products covered permanently, beyond supplied
   prices from the bank?
-- palaia with several users: can keys, bank PINs, portfolios and watchlists be
-  separated cleanly per user inside the add-on?
 - Bank PIN: storage and display rules.
 - FinTS library: hbci4java or python-fints.
-- FinTS product registration in the image: the official image on ghcr.io is
-  public, and anyone can unpack its files. How does the number get into the
-  release build (Actions secret at build time) so that it is "not openly
-  visible" there, and how does a self-built image take the builder's own
-  number (a setting)?
-- palaia with several users at one installation: does one owner's palaia
-  serving other people's bank accounts still count as the account holders'
-  own software (PSD2 note above)?
+- Does SIZ accept the build-secret approach in 8 as "not openly visible"?
+  Confirm once with registrierung@hbci-zka.de before the first release with
+  bank access.
+- Managed hosting: does an install that a hosting provider runs for the
+  owner, with the bank login held only by the owner, still count as the
+  owner's own software?
+- Several people in one install (household): leave it unsupported (8.1), or
+  does palaia itself get human user accounts later? That is a palaia
+  question, not one for this add-on.
 - Tax figures: deliberately not in the first step. The data from 6.3 (FIFO,
   closed lots) would be the basis if they come later.
