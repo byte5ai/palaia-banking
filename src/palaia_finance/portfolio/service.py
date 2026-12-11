@@ -14,7 +14,7 @@ allows storing (plan 6.3, section 2).
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -448,16 +448,30 @@ class PortfolioService:
         fields["_asked"] = env.provider
         matches = (env.data or {}).get("instruments") or []
         match = _pick(matches, inp)
-        if match is None or not _storable(env):
+        storable = _storable(env)
+        if match is None or not storable:
             if inp.isin is None and inp.symbol is None:
-                raise PortfolioError(
-                    f"The WKN {inp.wkn} could not be resolved by an active service; name the "
-                    "security by ISIN or by symbol and exchange."
+                why = (
+                    "could not be resolved by an active service"
+                    if match is None
+                    else f"was resolved only by {env.provider}, which forbids storing its results"
                 )
-            call.warn(
-                "not_resolved",
-                f"{inp.label()}: no active service could resolve it; stored as given.",
-            )
+                raise PortfolioError(
+                    f"The WKN {inp.wkn} {why}; name the security by ISIN or by symbol and exchange."
+                )
+            if match is None:
+                call.warn(
+                    "not_resolved",
+                    f"{inp.label()}: no active service could resolve it; stored as given.",
+                )
+            else:
+                # The service's name, FIGI, type and listing may not be kept.
+                call.warn(
+                    "not_stored",
+                    f"{inp.label()}: {env.provider} forbids storing its results; stored as "
+                    "given, without its name or listing.",
+                    env.provider,
+                )
             return fields
         fields["name"] = match.get("name")
         fields["figi"] = match.get("figi")
@@ -1192,7 +1206,12 @@ class PortfolioService:
             positions.append(out)
         return positions, None
 
-    async def _cost(self, call: Call, lots: list[fifo.Lot], base: str) -> float | None:
+    async def _cost(
+        self, call: Call, lots: Sequence[fifo.Lot | fifo.LotCost], base: str
+    ) -> float | None:
+        """The lots' cost in ``base``, each lot converted at the ECB rate of
+        the day it was opened (plan 7.1); None when a lot's cost is unknown
+        or a rate is missing."""
         total = 0.0
         for lot in lots:
             if lot.cost is None or lot.currency is None:
@@ -1608,6 +1627,7 @@ class PortfolioService:
                 inst = await self.find(call, instrument)
                 ids = set(self.lineage(int(inst["id"])))
             states = [s for s in book.states if ids is None or s.instrument_id in ids]
+            base = row["base_currency"]
             out_states = []
             for s in states:
                 item = s.as_dict()
@@ -1615,6 +1635,13 @@ class PortfolioService:
                     "id": s.instrument_id,
                     "label": instrument_label(store.instrument(s.instrument_id)),
                 }
+                # Cost in the base currency, as portfolio_list gives it.
+                cost = await self._cost(call, s.lots, base)
+                item["cost"] = _round(cost)
+                item["currency"] = base
+                if cost is None:
+                    unknown = any(lot.cost is None or lot.currency is None for lot in s.lots)
+                    item["cost_missing"] = "unknown_cost" if unknown else "no_exchange_rate"
                 out_states.append(item)
             out: dict[str, Any] = {"portfolio": portfolio_out(row), "states": out_states}
             if valuation_dates:
@@ -1665,10 +1692,23 @@ class PortfolioService:
                         ),
                         start=start,
                         end=end,
+                        # The quantities held on a past day are the shares
+                        # as they were then; only as-traded closes match them.
+                        basis="as_traded",
                     ),
                     what=f"price history for {instrument_label(inst)}",
                 )
                 call.took(env)
+                if env.data and env.data.get("basis") != "as_traded":
+                    call.warn(
+                        "price_basis",
+                        f"{instrument_label(inst)}: {env.provider} delivered closes adjusted "
+                        "for later splits, which do not match the quantities held then; left "
+                        "unpriced.",
+                        env.provider,
+                    )
+                    closes[inst_id] = None
+                    continue
                 closes[inst_id] = (
                     (env.data["bars"], env.data["currency"], env.data["unit"]) if env.data else None
                 )

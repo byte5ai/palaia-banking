@@ -125,7 +125,10 @@ def _market_data_tools(server: MCPServer, app: FinanceApp) -> None:
         interval: Interval = "1d",
     ) -> dict[str, Any]:
         """Price history (open, high, low, close, adjusted close, volume) of
-        a security, fetched from the service on demand."""
+        a security, fetched from the service on demand. The result's basis
+        says what open, high, low and close are: as_traded (the prices of the
+        day, before later splits) or split_adjusted (rescaled for later
+        splits, without jumps at a split)."""
         return await guard(
             lambda: app.history(
                 HistoryRequest(

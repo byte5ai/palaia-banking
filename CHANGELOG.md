@@ -24,7 +24,11 @@ All notable changes to this add-on. The format follows
   definitions (`tests/fixtures/indicators/make_reference.py`).
 - Service massive (formerly Polygon.io) with the owner's key: US stocks and
   ETFs, search, previous close and daily history from the free Stocks Basic
-  endpoints.
+  endpoints. Every result is marked as not storable: no Massive price, name,
+  FIGI or symbol is written to the portfolio database.
+- `history` states the basis of its bars (`as_traded` or `split_adjusted`);
+  the portfolio values past days only with as-traded closes, so a later
+  split does not halve a past value.
 - Service alphavantage (Alpha Vantage, with the owner's key): stock and ETF
   search, end-of-day quotes and daily history; personal, non-commercial use,
   25 calls a day with a free key.

@@ -8,8 +8,11 @@ Massive was formerly Polygon.io.
   appears in a URL. Only endpoints in the free Stocks Basic plan are used; the
   snapshot endpoints need Stocks Starter or higher.
 - Used for: `search_instrument` (name, ticker, or a US ISIN through its
-  CUSIP), `quote` (the previous trading day's close), `history` (daily bars,
-  split-adjusted), and `indicators` on US securities. US markets only.
+  CUSIP), `quote` (the previous trading day's close), `history` (daily bars;
+  split-adjusted by default, which the result states as `basis:
+  "split_adjusted"`; as traded, `basis: "as_traded"`, when the caller asks
+  for it, as the portfolio's valuations on past days do), and `indicators` on
+  US securities. US markets only.
 - Terms: [Massive for Individuals Terms of Service](https://massive.com/legal/individuals-terms-of-service)
   (last updated 2026-11-24) and the
   [Market Data Terms of Service](https://massive.com/legal/market-data-terms-of-service)
@@ -51,8 +54,15 @@ Massive was formerly Polygon.io.
   Non-Professional status, and an AI provider that does not train on the
   owner's conversations (§5(g); turn that use off in the AI app). A team
   installation that shares results is not covered.
-- Storage: allowed. The add-on keeps answers in memory for a minute and
-  writes nothing to disk, so nothing remains after the licence ends.
+- Storage: allowed by the terms, but only until the licence ends; the data
+  must then be deleted within 30 days, and the add-on cannot see when that
+  happens. So the restrictive reading applies (plan 3g): every Massive result
+  says `storage_allowed: false`, and nothing from Massive is written to disk.
+  The portfolio keeps no Massive price as a last valuation price, no Massive
+  name, FIGI, type or currency with an instrument (an instrument resolved
+  through Massive is stored as the owner named it), and no Massive symbol of
+  a watchlist instrument. Answers are kept in memory for a minute only, so
+  nothing remains after the licence ends.
 - Notice in every result: data under the owner's own Massive plan, for
   personal, non-commercial use; quotes are the previous trading day's close.
   Names and identifiers in the data are passed on as delivered. The

@@ -71,9 +71,14 @@ class Market(Adapter):
         self.crypto: dict[str, float] = {}
         self.crypto_storable = True
         self.fx: dict[tuple[str, str], float] = {}
+        #: Rates for one day, ahead of ``fx``: (from, to, day) → rate.
+        self.fx_on: dict[tuple[str, str, date], float] = {}
         self.search: list[dict[str, Any]] = []
         self.holdings: list[dict[str, Any]] | None = None
         self.closes: dict[str, list[tuple[str, float]]] = {}
+        #: The basis the history delivers; None: the one asked for.
+        self.history_basis: str | None = None
+        self.history_asked: list[str | None] = []
         self.calls: list[str] = []
 
     async def run(self, tool: str, request: Any) -> Result:
@@ -103,8 +108,11 @@ class Market(Adapter):
                 extras={"storage_allowed": self.crypto_storable},
             )
         if tool == "fx_convert":
+            dated = (request.from_currency, request.to_currency, request.on_date)
             if request.from_currency == request.to_currency:
                 rate = 1.0
+            elif dated in self.fx_on:
+                rate = self.fx_on[dated]
             elif (request.from_currency, request.to_currency) in self.fx:
                 rate = self.fx[(request.from_currency, request.to_currency)]
             else:
@@ -135,6 +143,7 @@ class Market(Adapter):
             from palaia_finance.models import Bar, History
 
             isin = request.instrument.isin
+            self.history_asked.append(request.basis)
             bars = [Bar(time=f"{d}T00:00:00Z", close=c) for d, c in self.closes.get(isin, [])]
             return Result(
                 data=History(
@@ -142,6 +151,7 @@ class Market(Adapter):
                     interval="1d",
                     currency="EUR",
                     unit="EUR",
+                    basis=self.history_basis or request.basis or "as_traded",
                     bars=bars,
                 )
             )
@@ -253,6 +263,24 @@ def test_split_and_change_of_instrument_keep_the_total_cost():
     assert lot.opened == date(2026, 1, 10)
     assert book.holdings_on(date(2026, 2, 15)) == {1: pytest.approx(400.0)}
     assert book.holdings_on(date(2026, 3, 1)) == {2: pytest.approx(40.0)}
+
+
+def test_holding_states_keep_the_cost_per_lot_in_its_booking_currency():
+    book = fifo.replay(
+        [
+            _row(1, "buy", "2026-01-10", 1, 100.0),
+            _row(2, "buy", "2026-02-10", 1, 100.0, currency="USD"),
+        ]
+    )
+    last = book.states[-1]
+    assert last.lots == [
+        fifo.LotCost(date(2026, 1, 10), 100.0, "EUR"),
+        fifo.LotCost(date(2026, 2, 10), 100.0, "USD"),
+    ]
+    out = last.as_dict()
+    assert out["cost_booked_in"] == {"EUR": 100.0, "USD": 100.0}
+    # No summed cost across currencies; converting is the caller's step.
+    assert "cost" not in out
 
 
 def test_prices_in_pence_cost_pounds():
@@ -1093,6 +1121,52 @@ async def test_closed_lots_in_the_base_currency(tmp_path):
 
 
 @pytest.mark.anyio
+async def test_holdings_history_gives_cost_in_the_base_currency_like_the_list(tmp_path):
+    service, market = make(tmp_path)
+    # The rate of the day the USD lot was opened counts, not today's.
+    market.fx_on[("USD", "EUR", date(2026, 2, 5))] = 0.5
+    market.fx[("USD", "EUR")] = 0.9
+    pid = await new_portfolio(service)
+    await book(
+        service, pid, type="buy", date=date(2026, 1, 5), quantity=1, price=100.0, currency="EUR"
+    )
+    await book(
+        service, pid, type="buy", date=date(2026, 2, 5), quantity=1, price=100.0, currency="USD"
+    )
+    listed = await service.portfolio_list(pid)
+    assert position(listed, ALPHA)["cost"] == pytest.approx(150.0)
+    hist = await service.holdings_history(pid)
+    first, last = hist["data"]["states"]
+    assert (first["cost"], first["currency"], first["cost_booked_in"]) == (
+        100.0,
+        "EUR",
+        {"EUR": 100.0},
+    )
+    assert last["cost"] == pytest.approx(150.0) and last["currency"] == "EUR"
+    assert last["cost_booked_in"] == {"EUR": 100.0, "USD": 100.0}
+    assert "cost_missing" not in last
+
+
+@pytest.mark.anyio
+async def test_holdings_history_cost_is_empty_without_a_rate_or_with_an_unknown_cost(tmp_path):
+    service, market = make(tmp_path)
+    pid = await new_portfolio(service)
+    await book(
+        service, pid, type="buy", date=date(2026, 1, 5), quantity=1, price=100.0, currency="USD"
+    )
+    await book(service, pid, type="delivery_in", date=date(2026, 2, 5), quantity=1)
+    await book(
+        service, pid, type="sell", date=date(2026, 3, 5), quantity=2, price=90.0, currency="USD"
+    )
+    hist = await service.holdings_history(pid)
+    no_rate, unknown, sold = hist["data"]["states"]
+    assert no_rate["cost"] is None and no_rate["cost_missing"] == "no_exchange_rate"
+    assert no_rate["cost_booked_in"] == {"USD": 100.0}
+    assert unknown["cost"] is None and unknown["cost_missing"] == "unknown_cost"
+    assert sold["quantity"] == 0 and sold["cost"] == 0.0 and "cost_missing" not in sold
+
+
+@pytest.mark.anyio
 async def test_valuation_over_time_fetches_closes_and_stores_none(tmp_path):
     service, market = make(tmp_path)
     pid = await new_portfolio(service)
@@ -1107,3 +1181,22 @@ async def test_valuation_over_time_fetches_closes_and_stores_none(tmp_path):
     vals = [(v["date"], v["value"]) for v in out["data"]["valuations"]]
     assert vals == [("2026-02-01", 110.0), ("2026-04-01", 78.0)]
     assert service.store.valuation_price(1) is None
+    assert market.history_asked == ["as_traded"]
+
+
+@pytest.mark.anyio
+async def test_split_adjusted_closes_never_value_past_holdings(tmp_path):
+    service, market = make(tmp_path)
+    pid = await new_portfolio(service)
+    await book(
+        service, pid, type="buy", date=date(2026, 1, 5), quantity=10, price=10.0, currency="EUR"
+    )
+    market.closes[ALPHA] = [("2026-01-30", 11.0)]
+    # A service that delivers adjusted closes although as-traded ones were
+    # asked for: they do not match the quantities held then.
+    market.history_basis = "split_adjusted"
+    out = await service.holdings_history(pid, None, [date(2026, 2, 1)])
+    (val,) = out["data"]["valuations"]
+    assert (val["value"], val["complete"]) == (0.0, False)
+    assert val["positions"][0]["value"] is None
+    assert "price_basis" in [w["code"] for w in out["warnings"]]

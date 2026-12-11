@@ -431,6 +431,8 @@ class AlphaVantage(Adapter):
                 interval="1d",
                 currency=currency,
                 unit=unit,
+                # TIME_SERIES_DAILY is raw, as traded (its documentation).
+                basis="as_traded",
                 bars=bars,
             ),
             warnings=warnings,
