@@ -302,8 +302,8 @@ Firecrawl or Playwright.
 - Storage: in the add-on's data area on the palaia host, separated per owner,
   included in palaia's backup. No data leaves the host except price requests
   for the stored instruments and the FinTS requests to the owner's banks.
-- Use: through the tools and a simple view in the palaia dashboard
-  (portfolios, positions, closed positions, watchlists, editing, CSV).
+- Use: only through the tools. palaia is an MCP hub; its web interface is
+  for administration, so the add-on has no view of its own there.
 
 ## 7. Units and plausibility
 
@@ -589,8 +589,7 @@ service, without a live call; the unit rules from section 7 are covered there.
    check, unit normalisation (section 7) and the activation notices (3d).
    Adapters in this delivery: all [checked] ones that meet the admission
    rules; the others once their terms are checked.
-2. **Portfolio, supplied prices and watchlists:** sections 6 and 7 complete,
-   dashboard view.
+2. **Portfolio, supplied prices and watchlists:** sections 6 and 7 complete.
 3. **Bank access:** section 8. Depends on the product registration, which is
    filed at the start because of its lead time. Ships with terms of use in
    the repo (8, "Terms of use").
