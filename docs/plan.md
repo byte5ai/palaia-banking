@@ -273,8 +273,17 @@ live).
   3.0 with PIN/TAN.
 - **Read-only by construction:** the add-on contains no payment segments at
   all, not merely hidden ones.
-- **Bank PIN:** must be stored for unattended runs. It is a higher-value
-  secret than an API key; storage and display rules need a decision.
+- **Bank PIN** (decided 2026-12-11): a `secret` setting in palaia's secret
+  store, like every API key; the add-on keeps no store of its own. palaia
+  encrypts that store, but its key sits in the same palaia home, so it
+  protects a lost backup, not a compromised server; no tool ever returns a
+  stored value. The PIN never appears in logs, tool results or error
+  messages (tested). Whoever does not want to store it enters it per fetch
+  and gives up unattended runs. A warning is shown in the setting's help
+  text and on the first bank setup: the PIN is stored on the owner's
+  server, and anyone with access to that server can use it to read the
+  accounts; payments are impossible through the add-on (it has no payment
+  segments) and need a TAN at the bank anyway.
 - **Approval as a tool flow:** a fetch can return "approval needed in the
   bank's app" and offers a way to continue, plus a signal to the owner (same
   need as byte5ai/palaia-browser#2). DKB needs approval for every login and
@@ -497,7 +506,6 @@ service, without a live call; the unit rules from section 7 are covered there.
   LLMs.
 - How are German leveraged products covered permanently, beyond supplied
   prices from the bank?
-- Bank PIN: storage and display rules.
 - FinTS library: hbci4java or python-fints.
 - Several people in one install (household): leave it unsupported (8.1), or
   does palaia itself get human user accounts later? That is a palaia
