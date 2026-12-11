@@ -55,6 +55,9 @@ e) Providers are named factually only: no logos, no suggestion of a
    partnership.
 f) If a provider changes its terms so that the use is no longer allowed, its
    adapter is removed in the next release.
+g) Where the terms leave a point open, the restrictive reading applies: no
+   adapter, or no storage beyond a short cache. Providers are not asked for
+   clarification.
 
 ## 4. Services: first selection
 
@@ -72,7 +75,8 @@ f) If a provider changes its terms so that the use is no longer allowed, its
   internal use including "computerized systems expressly authorized by
   Customer"; no AI clause; caching only "beyond permitted timeframes specified
   in the Documentation" is forbidden, and the documentation names none (it
-  recommends caching); no redistribution, no notice.
+  recommends caching); no redistribution, no notice. Restrictive reading:
+  cache only, no permanent price history.
 - **Alpha Vantage** (key) [checked 2026-12-11, undated terms] Xetra included,
   free 25 calls/day. Allowed: "personal, non-commercial use"; no AI, storage or
   notice clause. Economic indicators additionally fall under the FRED terms.
@@ -90,7 +94,8 @@ f) If a provider changes its terms so that the use is no longer allowed, its
   repository that works as "a standalone copy, archive, database", so no long
   price history. Open: §4(a) forbids relaying data "through any third-party AI
   platform" with one's key; a self-hosted add-on under the user's own key is
-  probably covered by §2, not stated expressly.
+  probably covered by §2, not stated expressly. No adapter (restrictive
+  reading, rule g).
 - **Finnhub** (key) [checked 2026-12-11, undated terms] Personal use allowed;
   no redistribution or sharing "with anyone or any 3rd party without written
   approval", no AI clause. Unclear whether passing data to a hosted AI model
