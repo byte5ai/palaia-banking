@@ -10,6 +10,7 @@ from .cointracking import CoinTracking
 from .eodhd import Eodhd
 from .frankfurter import Frankfurter
 from .kraken import Kraken
+from .massive import Massive
 from .openfigi import OpenFigi
 
 #: Every adapter the add-on ships, by service id.
@@ -17,6 +18,7 @@ ALL_ADAPTERS: dict[str, type[Adapter]] = {
     cls.name: cls
     for cls in (
         Eodhd,
+        Massive,
         Frankfurter,
         OpenFigi,
         Kraken,
