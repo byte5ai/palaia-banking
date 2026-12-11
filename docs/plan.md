@@ -399,15 +399,15 @@ FinTS is meant for software the account holder runs for their own accounts.
 palaia has exactly one owner per install: there are no human user accounts
 (SPEC-401 excludes them), connections, agents and Telegram grants all belong
 to that owner, and the hub passes no caller identity to an add-on. The add-on
-therefore cannot keep two people's data apart inside one install, and does
-not try to.
+has nothing to keep apart: whoever has access to an install sees all of it
+(memory, connectors, secrets), and bank data is no different.
 
 | Case | Allowed | Why |
 | --- | --- | --- |
 | One person, their own install, their own accounts | yes | the owner's own software |
 | Joint account of the owner with someone else | yes | a payment account may be in several names (§ 1 (17) ZAG); the owner is an account holder |
 | Several people, each with their own install | yes | each install is the first case |
-| Owner enters another person's bank login in their install | not supported | everyone with access to the install sees that person's data, PIN included; the add-on says so in the setup and docs |
+| The install's person enters someone else's bank login, privately and with consent | their decision | like any other credential in palaia: whoever has access to the install sees everything in it anyway |
 | Someone runs installs or one install for other people's accounts as a service (business, hosting provider, employer) | no | that is an account information service (§ 1 (34) ZAG), which needs BaFin registration when run commercially (§ 34 ZAG) and may not use FinTS for payment accounts (SIZ's conditions) |
 
 The legal reading in this table is ours, not legal advice. palaia is not
@@ -529,17 +529,20 @@ service, without a live call; the unit rules from section 7 are covered there.
 
 ## 11. Open questions
 
-- Does the principle "byte5 ships only software; data is fetched under the
-  owner's contract" hold legally for all services with a key? Is there a case
-  where byte5 is liable anyway?
+- Legal review (assessment of 2026-12-11, not legal advice): no high risk
+  found for byte5 as publisher; software that runs only on the user's own
+  machines is no account information service (BaFin, ZAG leaflet B.VII).
+  The market-data release needs no lawyer. Before the bank-access release a
+  short review of four points is recommended: whether a GmbH publishing free
+  open source acts "outside a commercial activity" under the new product
+  liability law (ProdHaftG § 2 No. 3, in force since 2026-12-09); the terms of
+  use next to the MIT licence; the ZAG reading for rented servers and the
+  beta; a German liability notice next to MIT. Who reviews it is open.
 - May the exchanges' delayed data files be fetched automatically? Does
   Deutsche Börse's §10 (use in AI) also apply to delayed data?
 - Check the terms of the [unchecked] services, especially clauses on AI and
   LLMs.
 - How are German leveraged products covered permanently, beyond supplied
   prices from the bank?
-- Several people in one install (household): leave it unsupported (8.1), or
-  does palaia itself get human user accounts later? That is a palaia
-  question, not one for this add-on.
 - Tax figures: deliberately not in the first step. The data from 6.3 (FIFO,
   closed lots) would be the basis if they come later.
