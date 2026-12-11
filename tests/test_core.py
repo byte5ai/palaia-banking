@@ -156,3 +156,30 @@ def test_every_service_has_its_terms_check_page():
     for name, cls in ALL_ADAPTERS.items():
         assert (root / cls.terms_doc).is_file(), cls.terms_doc
         assert f"[{name}]" in index, name
+
+
+def test_settings_values_are_parsed_and_bad_ones_reported():
+    from palaia_finance.settings import load
+
+    s = load(
+        {
+            "PORTFOLIO_TOOLS": "False",
+            "MARKET_DATA_TOOLS": "True",
+            "SUPPLIED_PRICE_MAX_AGE": "5.0",
+            "PROVISIONAL_MATCH_DAYS": "-2",
+            "JUMP_THRESHOLDS": "40; warrant 200%, leveraged 300",
+        },
+        set(),
+    )
+    assert s.tool_groups == frozenset({"market_data"})
+    assert s.supplied_price_max_age == 5
+    assert s.provisional_match_days == 10
+    assert s.jump_threshold("stock") == 40.0
+    assert s.jump_threshold("warrant") == 200.0
+    assert s.jump_threshold("certificate") == 40.0
+    assert len(s.problems) == 2
+    assert any("leveraged 300" in p for p in s.problems)
+    defaults = load({}, set())
+    assert defaults.tool_groups == frozenset({"market_data", "portfolio"})
+    assert defaults.jump_threshold("certificate") == 150.0
+    assert defaults.jump_threshold("etf") == 50.0

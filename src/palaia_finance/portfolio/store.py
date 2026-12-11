@@ -1,0 +1,487 @@
+"""The portfolio's storage: one SQLite file in the add-on's data area.
+
+palaia has one owner per install (plan 8.1), so the file holds that owner's
+data and nothing else. It keeps only the owner's own data (plan section 2):
+portfolios, instruments as resolved once (6.6), transactions, supplied
+prices, the last valuation price per instrument and confirmed price jumps.
+It never keeps a price history, and never a price from a service whose
+terms forbid storing it; :meth:`Store.save_valuation_price` refuses those.
+
+The schema grows by numbered migrations (``MIGRATIONS``); the file records
+the version it has in ``PRAGMA user_version``. A follow-up feature appends
+a migration, it never edits an applied one.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+DB_NAME = "portfolio.sqlite3"
+
+TRANSACTION_TYPES = (
+    "buy",
+    "sell",
+    "delivery_in",
+    "delivery_out",
+    "dividend",
+    "split",
+    "corporate_action",
+)
+
+MIGRATIONS: tuple[str, ...] = (
+    # 1: portfolios, instruments, transactions, supplied prices, valuation
+    # references and confirmed jumps.
+    """
+    CREATE TABLE portfolios (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        broker TEXT,
+        base_currency TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'transactions'
+            CHECK (kind IN ('transactions', 'cointracking')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX portfolios_one_cointracking
+        ON portfolios(kind) WHERE kind = 'cointracking';
+
+    CREATE TABLE instruments (
+        id INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('security', 'crypto')),
+        isin TEXT,
+        wkn TEXT,
+        symbol TEXT,
+        exchange TEXT,
+        coin TEXT,
+        name TEXT,
+        figi TEXT,
+        currency TEXT,
+        type TEXT NOT NULL DEFAULT 'other',
+        resolved_by TEXT,
+        created_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX instruments_isin ON instruments(isin) WHERE isin IS NOT NULL;
+    CREATE UNIQUE INDEX instruments_coin ON instruments(coin) WHERE coin IS NOT NULL;
+
+    CREATE TABLE transactions (
+        id INTEGER PRIMARY KEY,
+        portfolio_id INTEGER NOT NULL REFERENCES portfolios(id) ON DELETE CASCADE,
+        instrument_id INTEGER NOT NULL REFERENCES instruments(id),
+        type TEXT NOT NULL CHECK (type IN ('buy', 'sell', 'delivery_in', 'delivery_out',
+                                           'dividend', 'split', 'corporate_action')),
+        date TEXT NOT NULL,
+        quantity REAL,
+        price REAL,
+        currency TEXT,
+        unit TEXT,
+        fees REAL NOT NULL DEFAULT 0,
+        taxes REAL NOT NULL DEFAULT 0,
+        note TEXT,
+        external_ref TEXT,
+        provisional INTEGER NOT NULL DEFAULT 0,
+        new_instrument_id INTEGER REFERENCES instruments(id),
+        ratio_from REAL,
+        ratio_to REAL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX transactions_external_ref
+        ON transactions(portfolio_id, external_ref) WHERE external_ref IS NOT NULL;
+    CREATE INDEX transactions_portfolio ON transactions(portfolio_id, date, id);
+    CREATE INDEX transactions_instrument ON transactions(instrument_id);
+
+    CREATE TABLE supplied_prices (
+        instrument_id INTEGER PRIMARY KEY REFERENCES instruments(id),
+        price REAL NOT NULL,
+        currency TEXT NOT NULL,
+        unit TEXT NOT NULL,
+        source TEXT NOT NULL,
+        price_time TEXT NOT NULL,
+        supplied_at TEXT NOT NULL
+    );
+
+    CREATE TABLE valuation_prices (
+        instrument_id INTEGER PRIMARY KEY REFERENCES instruments(id),
+        price REAL NOT NULL,
+        currency TEXT NOT NULL,
+        unit TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        price_time TEXT,
+        stored_at TEXT NOT NULL
+    );
+
+    CREATE TABLE price_confirmations (
+        id INTEGER PRIMARY KEY,
+        instrument_id INTEGER NOT NULL REFERENCES instruments(id),
+        reference_kind TEXT NOT NULL,
+        reference_hash TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        confirmed_at TEXT NOT NULL
+    );
+    CREATE INDEX price_confirmations_instrument ON price_confirmations(instrument_id);
+    """,
+)
+
+
+class StoreError(Exception):
+    """A write the store refuses; the message is safe to show."""
+
+
+class NotStorable(StoreError):
+    """A price from a service whose terms forbid storing it."""
+
+
+def now_iso() -> str:
+    return datetime.now(UTC).replace(microsecond=0).isoformat()
+
+
+class Store:
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self.conn = conn
+        self._depth = 0
+
+    # ------------------------------------------------------------- opening
+
+    @classmethod
+    def open(cls, data_dir: Path | str) -> Store:
+        """Open (and create or migrate) the database in ``data_dir``."""
+        path = Path(data_dir)
+        path.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(
+            path / DB_NAME, isolation_level=None, check_same_thread=False, timeout=10
+        )
+        store = cls(conn)
+        store._prepare()
+        return store
+
+    @classmethod
+    def memory(cls) -> Store:
+        conn = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
+        store = cls(conn)
+        store._prepare()
+        return store
+
+    def _prepare(self) -> None:
+        self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA foreign_keys = ON")
+        self.conn.execute("PRAGMA journal_mode = WAL")
+        self.migrate()
+
+    @property
+    def version(self) -> int:
+        return int(self.conn.execute("PRAGMA user_version").fetchone()[0])
+
+    def migrate(self) -> None:
+        current = self.version
+        if current > len(MIGRATIONS):
+            raise StoreError(
+                f"The portfolio database has schema version {current}, newer than this "
+                f"add-on knows ({len(MIGRATIONS)}); update the add-on."
+            )
+        for number, script in enumerate(MIGRATIONS[current:], start=current + 1):
+            # executescript commits first; the version moves with the script.
+            self.conn.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {number};\nCOMMIT;")
+
+    def close(self) -> None:
+        self.conn.close()
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """All writes inside happen together or not at all (nests)."""
+        name = f"sp{self._depth}"
+        self.conn.execute(f"SAVEPOINT {name}")
+        self._depth += 1
+        try:
+            yield
+        except BaseException:
+            self.conn.execute(f"ROLLBACK TO {name}")
+            self.conn.execute(f"RELEASE {name}")
+            raise
+        else:
+            self.conn.execute(f"RELEASE {name}")
+        finally:
+            self._depth -= 1
+
+    # ------------------------------------------------------------- helpers
+
+    def _one(self, sql: str, args: tuple[Any, ...] = ()) -> dict[str, Any] | None:
+        row = self.conn.execute(sql, args).fetchone()
+        return dict(row) if row is not None else None
+
+    def _all(self, sql: str, args: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
+        return [dict(r) for r in self.conn.execute(sql, args).fetchall()]
+
+    # ----------------------------------------------------------- portfolios
+
+    def portfolios(self) -> list[dict[str, Any]]:
+        return self._all("SELECT * FROM portfolios ORDER BY id")
+
+    def portfolio(self, portfolio_id: int) -> dict[str, Any] | None:
+        return self._one("SELECT * FROM portfolios WHERE id = ?", (portfolio_id,))
+
+    def portfolio_by_name(self, name: str) -> dict[str, Any] | None:
+        return self._one("SELECT * FROM portfolios WHERE name = ?", (name,))
+
+    def cointracking_portfolio(self) -> dict[str, Any] | None:
+        return self._one("SELECT * FROM portfolios WHERE kind = 'cointracking'")
+
+    def add_portfolio(
+        self, name: str, broker: str | None, base_currency: str, kind: str = "transactions"
+    ) -> dict[str, Any]:
+        if self.portfolio_by_name(name) is not None:
+            raise StoreError(f"A portfolio named {name!r} exists already.")
+        stamp = now_iso()
+        cur = self.conn.execute(
+            "INSERT INTO portfolios (name, broker, base_currency, kind, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (name, broker, base_currency, kind, stamp, stamp),
+        )
+        return self.portfolio(int(cur.lastrowid or 0)) or {}
+
+    def update_portfolio(self, portfolio_id: int, **fields: Any) -> dict[str, Any]:
+        allowed = {"name", "broker", "base_currency"}
+        changes = {k: v for k, v in fields.items() if k in allowed}
+        if "name" in changes:
+            other = self.portfolio_by_name(changes["name"])
+            if other is not None and other["id"] != portfolio_id:
+                raise StoreError(f"A portfolio named {changes['name']!r} exists already.")
+        if changes:
+            sets = ", ".join(f"{k} = ?" for k in changes)
+            self.conn.execute(
+                f"UPDATE portfolios SET {sets}, updated_at = ? WHERE id = ?",  # noqa: S608 - fixed names
+                (*changes.values(), now_iso(), portfolio_id),
+            )
+        return self.portfolio(portfolio_id) or {}
+
+    def delete_portfolio(self, portfolio_id: int) -> None:
+        self.conn.execute("DELETE FROM portfolios WHERE id = ?", (portfolio_id,))
+
+    # ---------------------------------------------------------- instruments
+
+    def instrument(self, instrument_id: int) -> dict[str, Any] | None:
+        return self._one("SELECT * FROM instruments WHERE id = ?", (instrument_id,))
+
+    def instruments(self) -> list[dict[str, Any]]:
+        return self._all("SELECT * FROM instruments ORDER BY id")
+
+    def find_instrument(
+        self,
+        *,
+        isin: str | None = None,
+        wkn: str | None = None,
+        symbol: str | None = None,
+        exchange: str | None = None,
+        coin: str | None = None,
+    ) -> dict[str, Any] | None:
+        """The stored instrument these identifiers name, if any. An ISIN or a
+        coin decides alone; a WKN next; a symbol only with the same exchange
+        (or both without one)."""
+        if coin:
+            return self._one("SELECT * FROM instruments WHERE coin = ?", (coin,))
+        if isin:
+            return self._one("SELECT * FROM instruments WHERE isin = ?", (isin,))
+        if wkn:
+            hit = self._one("SELECT * FROM instruments WHERE wkn = ? ORDER BY id", (wkn,))
+            if hit is not None:
+                return hit
+        if symbol:
+            return self._one(
+                "SELECT * FROM instruments WHERE kind = 'security' AND symbol = ? "
+                "AND COALESCE(exchange, '') = ? ORDER BY id",
+                (symbol, exchange or ""),
+            )
+        return None
+
+    def add_instrument(self, **fields: Any) -> dict[str, Any]:
+        columns = (
+            "kind",
+            "isin",
+            "wkn",
+            "symbol",
+            "exchange",
+            "coin",
+            "name",
+            "figi",
+            "currency",
+            "type",
+            "resolved_by",
+        )
+        values = [fields.get(c) for c in columns]
+        if values[columns.index("type")] is None:
+            values[columns.index("type")] = "other"
+        cur = self.conn.execute(
+            f"INSERT INTO instruments ({', '.join(columns)}, created_at) "  # noqa: S608 - fixed names
+            f"VALUES ({', '.join('?' for _ in columns)}, ?)",
+            (*values, now_iso()),
+        )
+        return self.instrument(int(cur.lastrowid or 0)) or {}
+
+    # --------------------------------------------------------- transactions
+
+    def transaction_row(self, tx_id: int) -> dict[str, Any] | None:
+        return self._one("SELECT * FROM transactions WHERE id = ?", (tx_id,))
+
+    def transactions_of(self, portfolio_id: int) -> list[dict[str, Any]]:
+        """All transactions of a portfolio in booking order (date, then ID)."""
+        return self._all(
+            "SELECT * FROM transactions WHERE portfolio_id = ? ORDER BY date, id", (portfolio_id,)
+        )
+
+    def all_transactions(self) -> list[dict[str, Any]]:
+        return self._all("SELECT * FROM transactions ORDER BY date, id")
+
+    def transaction_by_ref(self, portfolio_id: int, external_ref: str) -> dict[str, Any] | None:
+        return self._one(
+            "SELECT * FROM transactions WHERE portfolio_id = ? AND external_ref = ?",
+            (portfolio_id, external_ref),
+        )
+
+    def provisional_transactions(self, portfolio_id: int) -> list[dict[str, Any]]:
+        return self._all(
+            "SELECT * FROM transactions WHERE portfolio_id = ? AND provisional = 1 "
+            "ORDER BY date, id",
+            (portfolio_id,),
+        )
+
+    TX_COLUMNS = (
+        "portfolio_id",
+        "instrument_id",
+        "type",
+        "date",
+        "quantity",
+        "price",
+        "currency",
+        "unit",
+        "fees",
+        "taxes",
+        "note",
+        "external_ref",
+        "provisional",
+        "new_instrument_id",
+        "ratio_from",
+        "ratio_to",
+    )
+
+    def add_transaction(self, fields: dict[str, Any]) -> dict[str, Any]:
+        stamp = now_iso()
+        defaults = {"fees": 0.0, "taxes": 0.0, "provisional": 0}
+        values = [fields.get(c, defaults.get(c)) for c in self.TX_COLUMNS]
+        cur = self.conn.execute(
+            f"INSERT INTO transactions ({', '.join(self.TX_COLUMNS)}, created_at, updated_at) "  # noqa: S608
+            f"VALUES ({', '.join('?' for _ in self.TX_COLUMNS)}, ?, ?)",
+            (*values, stamp, stamp),
+        )
+        return self.transaction_row(int(cur.lastrowid or 0)) or {}
+
+    def update_transaction(self, tx_id: int, fields: dict[str, Any]) -> dict[str, Any]:
+        changes = {k: v for k, v in fields.items() if k in self.TX_COLUMNS and k != "portfolio_id"}
+        if changes:
+            sets = ", ".join(f"{k} = ?" for k in changes)
+            self.conn.execute(
+                f"UPDATE transactions SET {sets}, updated_at = ? WHERE id = ?",  # noqa: S608
+                (*changes.values(), now_iso(), tx_id),
+            )
+        return self.transaction_row(tx_id) or {}
+
+    def delete_transaction(self, tx_id: int) -> None:
+        self.conn.execute("DELETE FROM transactions WHERE id = ?", (tx_id,))
+
+    def corporate_actions(self) -> list[dict[str, Any]]:
+        """Splits and changes of instrument across all portfolios."""
+        return self._all(
+            "SELECT * FROM transactions WHERE type IN ('split', 'corporate_action') "
+            "ORDER BY date, id"
+        )
+
+    def last_priced_transaction(self, instrument_id: int) -> dict[str, Any] | None:
+        """The most recent buy, sell or delivery of the instrument with a price."""
+        return self._one(
+            "SELECT * FROM transactions WHERE instrument_id = ? AND price IS NOT NULL "
+            "AND type IN ('buy', 'sell', 'delivery_in', 'delivery_out') "
+            "ORDER BY date DESC, id DESC",
+            (instrument_id,),
+        )
+
+    # ------------------------------------------------------ supplied prices
+
+    def supplied_price(self, instrument_id: int) -> dict[str, Any] | None:
+        return self._one("SELECT * FROM supplied_prices WHERE instrument_id = ?", (instrument_id,))
+
+    def put_supplied_price(
+        self,
+        instrument_id: int,
+        price: float,
+        currency: str,
+        unit: str,
+        source: str,
+        price_time: str,
+    ) -> dict[str, Any]:
+        self.conn.execute(
+            "INSERT INTO supplied_prices (instrument_id, price, currency, unit, source, "
+            "price_time, supplied_at) VALUES (?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(instrument_id) DO UPDATE SET price = excluded.price, "
+            "currency = excluded.currency, unit = excluded.unit, source = excluded.source, "
+            "price_time = excluded.price_time, supplied_at = excluded.supplied_at",
+            (instrument_id, price, currency, unit, source, price_time, now_iso()),
+        )
+        return self.supplied_price(instrument_id) or {}
+
+    # ------------------------------------------------- last valuation price
+
+    def valuation_price(self, instrument_id: int) -> dict[str, Any] | None:
+        return self._one("SELECT * FROM valuation_prices WHERE instrument_id = ?", (instrument_id,))
+
+    def save_valuation_price(
+        self,
+        instrument_id: int,
+        price: float,
+        currency: str,
+        unit: str,
+        provider: str,
+        price_time: str | None,
+        *,
+        storable: bool,
+    ) -> None:
+        """Keep the last valuation price (plan section 2). A price whose
+        service forbids storing it is refused here, whoever calls."""
+        if not storable:
+            raise NotStorable(f"{provider}: prices from this service may not be stored.")
+        self.conn.execute(
+            "INSERT INTO valuation_prices (instrument_id, price, currency, unit, provider, "
+            "price_time, stored_at) VALUES (?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(instrument_id) DO UPDATE SET price = excluded.price, "
+            "currency = excluded.currency, unit = excluded.unit, provider = excluded.provider, "
+            "price_time = excluded.price_time, stored_at = excluded.stored_at",
+            (instrument_id, price, currency, unit, provider, price_time, now_iso()),
+        )
+
+    # --------------------------------------------------- confirmed jumps
+
+    def confirmations(self, instrument_id: int) -> list[dict[str, Any]]:
+        return self._all(
+            "SELECT * FROM price_confirmations WHERE instrument_id = ? ORDER BY id",
+            (instrument_id,),
+        )
+
+    def add_confirmation(
+        self, instrument_id: int, reference_kind: str, reference_hash: str, reason: str
+    ) -> dict[str, Any]:
+        # Older confirmations belong to earlier reference values and have
+        # expired with them (plan section 7).
+        self.conn.execute(
+            "DELETE FROM price_confirmations WHERE instrument_id = ?", (instrument_id,)
+        )
+        cur = self.conn.execute(
+            "INSERT INTO price_confirmations (instrument_id, reference_kind, reference_hash, "
+            "reason, confirmed_at) VALUES (?, ?, ?, ?, ?)",
+            (instrument_id, reference_kind, reference_hash, reason, now_iso()),
+        )
+        return (
+            self._one("SELECT * FROM price_confirmations WHERE id = ?", (int(cur.lastrowid or 0),))
+            or {}
+        )

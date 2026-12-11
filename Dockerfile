@@ -32,7 +32,7 @@ COPY --from=build /opt/palaia-finance /opt/palaia-finance
 
 # /data is the add-on's named volume. Docker fills a new, empty named volume
 # from this directory, ownership included, so it must exist and belong to
-# uid/gid 1000. Delivery 1 keeps nothing there; the portfolio will.
+# uid/gid 1000. The portfolio's database lives there (portfolio.sqlite3).
 RUN mkdir -p /data \
  && chown 1000:1000 /data \
  && chmod 0700 /data

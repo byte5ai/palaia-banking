@@ -29,5 +29,25 @@ All notable changes to this add-on. The format follows
   search, end-of-day quotes and daily history; personal, non-commercial use,
   25 calls a day with a free key.
 - Terms check per service in `docs/providers/`.
+- Portfolio stored in the add-on's volume (`/data/portfolio.sqlite3`, schema
+  with numbered migrations): portfolios, instruments resolved once,
+  transactions (buy, sell, delivery in and out with or without cost,
+  dividend, split, corporate action with a change of instrument),
+  provisional transactions and their replacement, external references unique
+  per portfolio, FIFO positions and closed lots, holdings history with
+  valuation on past days, base currency conversion at ECB rates, supplied
+  prices with staleness, the plausibility check with confirmation, a linked
+  read-only CoinTracking portfolio with the double-count flag, and totals
+  that name every position they cannot fully count.
+- Portfolio tools: `portfolio_create`, `portfolio_edit`, `portfolio_delete`,
+  `portfolio_link_cointracking`, `portfolio_add_transaction`,
+  `portfolio_add_transactions` (many bookings in one call),
+  `portfolio_edit_transaction`, `portfolio_delete_transaction`,
+  `portfolio_corporate_action`, `portfolio_transactions`, `portfolio_list`,
+  `portfolio_closed`, `portfolio_holdings_history`, `portfolio_confirm_price`,
+  `price_supply`. Write tools report every change.
+- Settings `market_data_tools` and `portfolio_tools` switch the tool groups;
+  `supplied_price_max_age`, `provisional_match_days` and `jump_thresholds`
+  tune the portfolio.
 - Container image for linux/amd64 and linux/arm64 under palaia's add-on
   posture, smoke test, and palaia's catalog entry with its check.

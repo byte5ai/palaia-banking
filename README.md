@@ -1,14 +1,16 @@
 # palaia finance add-on
 
 A [palaia](https://github.com/byte5ai/palaia) add-on for your AI's finances.
-This first version brings market data: prices, history and indicators for
-stocks, ETFs, currencies and crypto, from market data services you activate
-yourself, for every AI app connected to palaia. The portfolio, watchlists and
-read-only bank access follow; the plan is in [docs/plan.md](docs/plan.md).
+It brings market data (prices, history and indicators for stocks, ETFs,
+currencies and crypto, from market data services you activate yourself) and
+your portfolio, kept in palaia, for every AI app connected to palaia. The
+tools are made for your AI: they answer with complete structured data, not
+with text for people. Watchlists and read-only bank access follow; the plan
+is in [docs/plan.md](docs/plan.md).
 
-## Tools
+## Market data tools
 
-All tools only read.
+These tools only read.
 
 | Tool | What it returns |
 |---|---|
@@ -22,6 +24,46 @@ All tools only read.
 | `crypto_history` | Price bars of a coin |
 | `crypto_portfolio` | Your own CoinTracking portfolio: balances or gains per coin |
 
+## Portfolio tools
+
+| Tool | What it does |
+|---|---|
+| `portfolio_create`, `portfolio_edit`, `portfolio_delete` | Create a portfolio (name, bank or broker, base currency), change it, delete it by ID |
+| `portfolio_link_cointracking` | Link your CoinTracking account as a read-only portfolio from its balances |
+| `portfolio_add_transaction` | Book a buy, sell, delivery in or out, or dividend; provisional bookings, external references |
+| `portfolio_add_transactions` | Book many transactions in one call, with one result per item (booked, replaced provisional, duplicate, failed) |
+| `portfolio_edit_transaction`, `portfolio_delete_transaction` | Change or delete a transaction by ID |
+| `portfolio_corporate_action` | Record a split, or a change of instrument (new ISIN, renaming, exchange) |
+| `portfolio_transactions` | Transactions by portfolio, instrument, type, dates or provisional state |
+| `portfolio_list` | Open positions with FIFO lots, price, value in the base currency, gain, share, flags, and totals |
+| `portfolio_closed` | Closed positions per closed lot: holding period, cost, proceeds, fees, result |
+| `portfolio_holdings_history` | What was held when, at which cost; optionally valued on up to 12 past days |
+| `portfolio_confirm_price` | Confirm a flagged price jump as real |
+| `price_supply` | Supply a price for an instrument no active service prices, for example from the bank |
+
+How the portfolio works:
+
+- Positions are computed from the transactions with FIFO per portfolio. A
+  buy's cost includes its fees and taxes; a sale's result is the proceeds
+  less its fees and the cost of the closed lots. Costs are converted into
+  the base currency at the ECB rate of the booking day, values at the latest.
+- An instrument is resolved once through the active services (OpenFIGI and
+  the services' search) and stored, so every AI means the same security.
+- The external reference of a booking (for example a confirmation ID) is
+  unique per portfolio: booking it again books nothing and returns the
+  existing transaction. A booking with an external reference replaces the
+  matching provisional transaction.
+- Every valuation price is checked against a reference value (previous
+  close, last valuation price, last transaction price). A jump above the
+  threshold is flagged and kept out of the totals until confirmed. Totals
+  that leave out or cannot fully count a position are marked incomplete and
+  name it (no price, flagged jump, unknown cost, stale supplied price, coin
+  counted twice with the CoinTracking link).
+- Prices are fetched per call and not stored. Only the last valuation price
+  per instrument is kept, and only from services that allow storing it.
+
+The portfolio is stored in `/data/portfolio.sqlite3`, the add-on's volume.
+
 Every answer has the same shape: `data` (the result), `provider` (the
 service that answered), `warnings` (each with a `code`, for example
 `assumption`, `quota`, `not_covered`, `credentials_missing`, `row_dropped`),
@@ -30,6 +72,12 @@ requires) and `error` (set instead of `data` when nothing could answer).
 Prices carry their currency and unit; London prices in pence say so.
 
 ## Services and settings
+
+Settings besides the services: `market_data_tools` and `portfolio_tools`
+switch each tool group on or off; `supplied_price_max_age` (trading days,
+default 3), `provisional_match_days` (default 10) and `jump_thresholds`
+(percent per instrument type, default `50, warrant 150, certificate 150`)
+tune the portfolio.
 
 The add-on asks the services in the order of the **Market data services**
 setting and moves on when one cannot answer. Without any key the add-on

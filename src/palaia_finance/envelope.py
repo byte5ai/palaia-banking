@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 
 class Warning_(BaseModel):
@@ -50,3 +51,17 @@ class Envelope(BaseModel):
     metadata: Metadata = Field(default_factory=Metadata)
     #: Set when no service could answer: what is missing and what to do.
     error: str | None = None
+
+
+async def guard(call: Callable[[], Awaitable[dict[str, Any]]]) -> dict[str, Any]:
+    """Turn invalid tool arguments into an envelope with a readable error."""
+    try:
+        return await call()
+    except (ValidationError, ValueError) as exc:
+        if isinstance(exc, ValidationError):
+            msgs = "; ".join(
+                f"{'.'.join(str(p) for p in e['loc']) or 'value'}: {e['msg']}" for e in exc.errors()
+            )
+        else:
+            msgs = str(exc)
+        return Envelope(error=f"Invalid arguments: {msgs}").model_dump(mode="json")

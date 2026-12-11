@@ -7,9 +7,10 @@ import pytest
 from mcp import Client
 
 from palaia_finance.app import build
+from palaia_finance.portfolio.tools import READ_TOOLS, WRITE_TOOLS
 from palaia_finance.server import create_server
 
-TOOLS = {
+MARKET_TOOLS = {
     "coverage",
     "search_instrument",
     "quote",
@@ -20,6 +21,8 @@ TOOLS = {
     "crypto_history",
     "crypto_portfolio",
 }
+PORTFOLIO_READ = set(READ_TOOLS)
+PORTFOLIO_WRITE = set(WRITE_TOOLS)
 
 
 def _server(env=None):
@@ -27,11 +30,55 @@ def _server(env=None):
 
 
 @pytest.mark.anyio
-async def test_lists_the_nine_read_only_tools():
+async def test_lists_market_data_and_portfolio_tools_with_their_annotations():
     async with Client(_server()) as client:
-        tools = (await client.list_tools()).tools
-    assert {t.name for t in tools} == TOOLS
-    assert all(t.annotations and t.annotations.read_only_hint for t in tools)
+        tools = {t.name: t for t in (await client.list_tools()).tools}
+    assert set(tools) == MARKET_TOOLS | PORTFOLIO_READ | PORTFOLIO_WRITE
+    for name in MARKET_TOOLS | PORTFOLIO_READ:
+        assert tools[name].annotations.read_only_hint, name
+    for name in PORTFOLIO_WRITE:
+        assert not tools[name].annotations.read_only_hint, name
+    destructive = {n for n, t in tools.items() if t.annotations.destructive_hint}
+    assert destructive == {"portfolio_delete", "portfolio_delete_transaction"}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("settings", "expected"),
+    [
+        ({"PORTFOLIO_TOOLS": "False"}, MARKET_TOOLS),
+        ({"MARKET_DATA_TOOLS": "false"}, PORTFOLIO_READ | PORTFOLIO_WRITE),
+    ],
+)
+async def test_tool_groups_are_switched_off_in_the_settings(settings, expected):
+    async with Client(_server({"SERVICES": "none", **settings})) as client:
+        names = {t.name for t in (await client.list_tools()).tools}
+    assert names == expected
+
+
+@pytest.mark.anyio
+async def test_portfolio_tools_write_to_the_data_dir_and_report_changes(tmp_path):
+    env = {"SERVICES": "none", "PALAIA_FINANCE_DATA_DIR": str(tmp_path / "d")}
+    async with Client(_server(env)) as client:
+        made = (await client.call_tool("portfolio_create", {"name": "Depot"})).structured_content
+        pid = made["data"]["changes"][0]["after"]["id"]
+        batch = (
+            await client.call_tool(
+                "portfolio_add_transactions",
+                {
+                    "portfolio_id": pid,
+                    "transactions": [
+                        {"coin": "xmp", "type": "delivery_in", "date": "2026-01-02", "quantity": 1},
+                        {"coin": "XMP", "type": "sell", "date": "2026-01-03", "quantity": 1},
+                        {"type": "buy", "date": "2026-01-03", "quantity": 1},
+                    ],
+                },
+            )
+        ).structured_content
+    assert [r["status"] for r in batch["data"]["results"]] == ["booked", "failed", "failed"]
+    assert "needs a price" in batch["data"]["results"][1]["error"]
+    assert "Name the instrument" in batch["data"]["results"][2]["error"]
+    assert (tmp_path / "d" / "portfolio.sqlite3").exists()
 
 
 @pytest.mark.anyio
