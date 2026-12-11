@@ -50,9 +50,11 @@
   (XETR), `FRK` (XFRA), `TRT` (XTSE), `TRV` (XTSX), `BSE` (XBOM), `SHH`
   (XSHG), `SHZ` (XSHE). Other suffixes appear in search results without a
   MIC and cannot be quoted.
-- Units: London (`.LON`) prices are pence; the search reports them as GBX
-  (in one documentation example a London listing reports GBP), so the add-on
-  sets GBX for every LON price.
+- Units: London (`.LON`) pound listings are priced in pence; the search
+  reports them as GBX (in one documentation example as GBP). London also
+  lists lines in other currencies (USD, EUR). Quote and history carry no
+  currency, so the add-on asks the search once per LON symbol: GBP or GBX
+  means GBX, any other currency stays as reported.
 - Errors: Alpha Vantage answers HTTP 200 with `Error Message` (unknown
   symbol, missing or invalid key), `Information` (daily limit, premium
   function, demo key) or `Note`. The add-on maps them to its own messages and
