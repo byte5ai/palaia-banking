@@ -25,6 +25,9 @@ All notable changes to this add-on. The format follows
 - Service massive (formerly Polygon.io) with the owner's key: US stocks and
   ETFs, search, previous close and daily history from the free Stocks Basic
   endpoints.
+- Service alphavantage (Alpha Vantage, with the owner's key): stock and ETF
+  search, end-of-day quotes and daily history; personal, non-commercial use,
+  25 calls a day with a free key.
 - Terms check per service in `docs/providers/`.
 - Container image for linux/amd64 and linux/arm64 under palaia's add-on
   posture, smoke test, and palaia's catalog entry with its check.
