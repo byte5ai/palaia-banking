@@ -1,0 +1,16 @@
+{
+  "Meta Data": {
+    "1. Information": "Daily Prices (open, high, low, close) and Volumes",
+    "2. Symbol": "EXMP.LON",
+    "3. Last Refreshed": "2026-12-10",
+    "4. Output Size": "Compact",
+    "5. Time Zone": "US/Eastern"
+  },
+  "Time Series (Daily)": {
+    "2026-12-10": {"1. open": "450.0000", "2. high": "460.0000", "3. low": "445.0000", "4. close": "455.2000", "5. volume": "1000000"},
+    "2026-12-09": {"1. open": "440.0000", "2. high": "452.0000", "3. low": "438.0000", "4. close": "450.0000", "5. volume": "900000"},
+    "2026-12-08": {"1. open": "445.0000", "2. high": "447.0000", "3. low": "436.0000", "4. close": "440.0000", "5. volume": "800000"},
+    "2026-12-07": {"1. open": "441.0000", "2. high": "448.0000", "3. low": "440.0000"},
+    "2026-12-04": {"1. open": "430.0000", "2. high": "442.0000", "3. low": "429.0000", "4. close": "441.0000", "5. volume": "700000"}
+  }
+}

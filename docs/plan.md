@@ -78,6 +78,8 @@ g) Where the terms leave a point open, the restrictive reading applies: no
 - **Alpha Vantage** (key) [checked 2026-12-11, undated terms] Xetra included,
   free 25 calls/day. Allowed: "personal, non-commercial use"; no AI, storage or
   notice clause. Economic indicators additionally fall under the FRED terms.
+  Adapter `alphavantage`: search, end-of-day quote and daily history (latest
+  100 days with a free key); no economic indicators.
 - **Massive (formerly Polygon)** (key) [checked 2026-12-11, terms for
   individuals of 2026-11-24] US markets only. Allowed with conditions: own
   personal, non-commercial purposes; a tool "that processes Information only on
