@@ -28,13 +28,15 @@ def test_params_ask_only_the_ecb():
     }
 
 
-def test_transform_latest():
+def test_only_the_requested_pair_counts():
+    raw = [
+        {"date": "2026-12-09", "base": "EUR", "quote": "GBP", "rate": 0.83},
+        {"date": "2026-12-09", "base": "EUR", "quote": "USD", "rate": 1.088},
+        {"date": "2026-12-09", "base": "USD", "quote": "EUR", "rate": 0.919},
+    ]
     req = FxRequest(amount=100, from_currency="EUR", to_currency="USD")
-    res = _adapter().fx_convert_transform(fixture("frankfurter/latest_eur_usd.json"), req)
-    assert res.data.rate == 1.088
-    assert res.data.result == pytest.approx(108.8)
-    assert res.data.rate_date == date(2026, 12, 9)
-    assert res.warnings == []
+    res = _adapter().fx_convert_transform(raw, req)
+    assert res.data.rate == 1.088 and res.data.result == pytest.approx(108.8)
 
 
 def test_transform_cross_rate_on_a_date():
@@ -79,6 +81,7 @@ async def test_run_end_to_end_and_cache():
     first = await adapter.run("fx_convert", req)
     second = await adapter.run("fx_convert", req)
     assert first.data.result == pytest.approx(10.88) and second.data == first.data
+    assert first.data.rate_date == date(2026, 12, 9) and first.warnings == []
     assert route.call_count == 1
     assert route.calls[0].request.url.params["providers"] == "ecb"
 

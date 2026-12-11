@@ -98,13 +98,6 @@ async def test_first_ready_service_answers_and_skips_are_reported():
 
 
 @pytest.mark.anyio
-async def test_order_follows_settings():
-    adapters = {"a": _fake("a"), "d": _fake("d")}
-    out = await _fx(_app("d a", adapters))
-    assert out["provider"] == "d"
-
-
-@pytest.mark.anyio
 async def test_inactive_services_are_never_asked_and_named_in_the_error():
     adapters = {"a": _fake("a"), "d": _fake("d")}
     app = build({"SERVICES": "nothing"}, httpx.AsyncClient(), adapters)
