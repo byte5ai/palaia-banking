@@ -2,8 +2,9 @@
 
 palaia has one owner per install (plan 8.1), so the file holds that owner's
 data and nothing else. It keeps only the owner's own data (plan section 2):
-portfolios, instruments as resolved once (6.6), transactions, supplied
-prices, the last valuation price per instrument and confirmed price jumps.
+portfolios, instruments as resolved once (6.6) with each service's own
+symbol for them, transactions, supplied prices, the last valuation price per
+instrument, confirmed price jumps, and watchlists (6.5).
 It never keeps a price history, and never a price from a service whose
 terms forbid storing it; :meth:`Store.save_valuation_price` refuses those.
 
@@ -124,6 +125,43 @@ MIGRATIONS: tuple[str, ...] = (
         confirmed_at TEXT NOT NULL
     );
     CREATE INDEX price_confirmations_instrument ON price_confirmations(instrument_id);
+    """,
+    # 2: watchlists and their entries (plan 6.5), and each service's own
+    # symbol of an instrument, resolved once (6.6).
+    """
+    CREATE TABLE watchlists (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE watchlist_entries (
+        id INTEGER PRIMARY KEY,
+        watchlist_id INTEGER NOT NULL REFERENCES watchlists(id) ON DELETE CASCADE,
+        instrument_id INTEGER NOT NULL REFERENCES instruments(id),
+        note TEXT,
+        target_price REAL CHECK (target_price IS NULL OR target_price > 0),
+        stop_price REAL CHECK (stop_price IS NULL OR stop_price > 0),
+        currency TEXT,
+        unit TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        CHECK ((target_price IS NULL AND stop_price IS NULL)
+               OR (currency IS NOT NULL AND unit IS NOT NULL))
+    );
+    CREATE UNIQUE INDEX watchlist_entries_instrument
+        ON watchlist_entries(watchlist_id, instrument_id);
+
+    CREATE TABLE instrument_symbols (
+        instrument_id INTEGER NOT NULL REFERENCES instruments(id),
+        service TEXT NOT NULL,
+        symbol TEXT NOT NULL,
+        exchange TEXT,
+        provider_symbol TEXT,
+        resolved_at TEXT NOT NULL,
+        PRIMARY KEY (instrument_id, service)
+    );
     """,
 )
 
@@ -485,3 +523,110 @@ class Store:
             self._one("SELECT * FROM price_confirmations WHERE id = ?", (int(cur.lastrowid or 0),))
             or {}
         )
+
+    # ------------------------------------------------- instrument symbols
+
+    def symbols(self, instrument_id: int) -> list[dict[str, Any]]:
+        return self._all(
+            "SELECT * FROM instrument_symbols WHERE instrument_id = ? ORDER BY service",
+            (instrument_id,),
+        )
+
+    def put_symbol(
+        self,
+        instrument_id: int,
+        service: str,
+        symbol: str,
+        exchange: str | None,
+        provider_symbol: str | None,
+    ) -> dict[str, Any] | None:
+        """Keep a service's symbol of an instrument; one per service, the
+        first one stays. Returns the row when it was added."""
+        cur = self.conn.execute(
+            "INSERT INTO instrument_symbols (instrument_id, service, symbol, exchange, "
+            "provider_symbol, resolved_at) VALUES (?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(instrument_id, service) DO NOTHING",
+            (instrument_id, service, symbol, exchange, provider_symbol, now_iso()),
+        )
+        if cur.rowcount != 1:
+            return None
+        return self._one(
+            "SELECT * FROM instrument_symbols WHERE instrument_id = ? AND service = ?",
+            (instrument_id, service),
+        )
+
+    # ---------------------------------------------------------- watchlists
+
+    def watchlists(self) -> list[dict[str, Any]]:
+        return self._all("SELECT * FROM watchlists ORDER BY id")
+
+    def watchlist(self, watchlist_id: int) -> dict[str, Any] | None:
+        return self._one("SELECT * FROM watchlists WHERE id = ?", (watchlist_id,))
+
+    def watchlist_by_name(self, name: str) -> dict[str, Any] | None:
+        return self._one("SELECT * FROM watchlists WHERE name = ?", (name,))
+
+    def add_watchlist(self, name: str) -> dict[str, Any]:
+        if self.watchlist_by_name(name) is not None:
+            raise StoreError(f"A watchlist named {name!r} exists already.")
+        stamp = now_iso()
+        cur = self.conn.execute(
+            "INSERT INTO watchlists (name, created_at, updated_at) VALUES (?, ?, ?)",
+            (name, stamp, stamp),
+        )
+        return self.watchlist(int(cur.lastrowid or 0)) or {}
+
+    def rename_watchlist(self, watchlist_id: int, name: str) -> dict[str, Any]:
+        other = self.watchlist_by_name(name)
+        if other is not None and other["id"] != watchlist_id:
+            raise StoreError(f"A watchlist named {name!r} exists already.")
+        self.conn.execute(
+            "UPDATE watchlists SET name = ?, updated_at = ? WHERE id = ?",
+            (name, now_iso(), watchlist_id),
+        )
+        return self.watchlist(watchlist_id) or {}
+
+    def delete_watchlist(self, watchlist_id: int) -> None:
+        self.conn.execute("DELETE FROM watchlists WHERE id = ?", (watchlist_id,))
+
+    def entries_of(self, watchlist_id: int) -> list[dict[str, Any]]:
+        return self._all(
+            "SELECT * FROM watchlist_entries WHERE watchlist_id = ? ORDER BY id", (watchlist_id,)
+        )
+
+    def entry(self, entry_id: int) -> dict[str, Any] | None:
+        return self._one("SELECT * FROM watchlist_entries WHERE id = ?", (entry_id,))
+
+    def entry_for(self, watchlist_id: int, instrument_id: int) -> dict[str, Any] | None:
+        return self._one(
+            "SELECT * FROM watchlist_entries WHERE watchlist_id = ? AND instrument_id = ?",
+            (watchlist_id, instrument_id),
+        )
+
+    ENTRY_COLUMNS = ("note", "target_price", "stop_price", "currency", "unit")
+
+    def add_entry(
+        self, watchlist_id: int, instrument_id: int, fields: dict[str, Any]
+    ) -> dict[str, Any]:
+        stamp = now_iso()
+        values = [fields.get(c) for c in self.ENTRY_COLUMNS]
+        cur = self.conn.execute(
+            "INSERT INTO watchlist_entries (watchlist_id, instrument_id, "  # noqa: S608 - fixed names
+            f"{', '.join(self.ENTRY_COLUMNS)}, created_at, updated_at) "
+            f"VALUES (?, ?, {', '.join('?' for _ in self.ENTRY_COLUMNS)}, ?, ?)",
+            (watchlist_id, instrument_id, *values, stamp, stamp),
+        )
+        return self.entry(int(cur.lastrowid or 0)) or {}
+
+    def update_entry(self, entry_id: int, fields: dict[str, Any]) -> dict[str, Any]:
+        changes = {k: v for k, v in fields.items() if k in self.ENTRY_COLUMNS}
+        if changes:
+            sets = ", ".join(f"{k} = ?" for k in changes)
+            self.conn.execute(
+                f"UPDATE watchlist_entries SET {sets}, updated_at = ? WHERE id = ?",  # noqa: S608
+                (*changes.values(), now_iso(), entry_id),
+            )
+        return self.entry(entry_id) or {}
+
+    def delete_entry(self, entry_id: int) -> None:
+        self.conn.execute("DELETE FROM watchlist_entries WHERE id = ?", (entry_id,))

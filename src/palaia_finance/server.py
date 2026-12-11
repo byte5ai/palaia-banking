@@ -33,6 +33,7 @@ from .models import (
     SearchRequest,
 )
 from .portfolio.tools import register_portfolio_tools
+from .portfolio.watchlist_tools import register_watchlist_tools
 
 PORT = 8940
 PATH = "/mcp"
@@ -40,11 +41,12 @@ PATH = "/mcp"
 INSTRUCTIONS = """\
 Market data for securities and crypto assets, fetched from the services the \
 owner activated in this add-on's settings, under the owner's own contracts, \
-and the owner's portfolio kept in palaia (portfolio_* tools, price_supply). \
+and the owner's portfolio and watchlists kept in palaia (portfolio_* tools, \
+price_supply, watchlist_* tools). \
 Every tool answers in the same envelope: data, provider (the service that \
 answered), warnings, metadata (fetch time, delay, required notices) and error. \
 Call `coverage` first to see which services are active and ready for which \
-tools. Portfolio write tools report every change in data.changes; delete \
+tools. Portfolio and watchlist write tools report every change in data.changes; delete \
 only by ID. Pass the notices in metadata on when you show the data, and do not \
 save a result whose metadata.extras.storage_allowed is false. Prices carry \
 `currency` (ISO code) and `unit` (the same code, or GBX/ZAC/ILA for pence, \
@@ -75,8 +77,10 @@ def create_server(app: FinanceApp) -> MCPServer:
     )
     if "market_data" in app.settings.tool_groups:
         _market_data_tools(server, app)
-    if app.portfolio is not None:
+    if app.portfolio is not None and "portfolio" in app.settings.tool_groups:
         register_portfolio_tools(server, app.portfolio)
+    if app.watchlists is not None:
+        register_watchlist_tools(server, app.watchlists)
 
     @server.custom_route("/healthz", methods=["GET"])
     async def healthz(_: Request) -> JSONResponse:

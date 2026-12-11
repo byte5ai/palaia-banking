@@ -1,4 +1,4 @@
-"""Requests of the portfolio tools (plan 6.1–6.4, 9.4)."""
+"""Requests of the portfolio and watchlist tools (plan 6.1–6.5, 9.4)."""
 
 from __future__ import annotations
 
@@ -128,3 +128,55 @@ class PortfolioInput(_Model):
         if not v:
             raise ValueError("The name is empty.")
         return v
+
+
+def clean_name(v: str) -> str:
+    v = v.strip()
+    if not v:
+        raise ValueError("The name is empty.")
+    return v
+
+
+class WatchlistInput(_Model):
+    name: str = Field(min_length=1, max_length=100)
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        return clean_name(v)
+
+
+class EntryInput(_Model):
+    """A new watchlist entry (plan 6.5): the instrument, a note, and an
+    optional target and stop price in one currency (section 7 units)."""
+
+    watchlist_id: int = Field(ge=1)
+    instrument: InstrumentInput
+    note: str | None = Field(default=None, max_length=2000)
+    target_price: float | None = Field(default=None, gt=0)
+    stop_price: float | None = Field(default=None, gt=0)
+    #: ISO code, or a minor unit such as GBX for prices in pence.
+    currency: str | None = None
+
+    @field_validator("currency")
+    @classmethod
+    def _currency(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        money_unit(v)
+        return v.strip()
+
+    @field_validator("note")
+    @classmethod
+    def _note(cls, v: str | None) -> str | None:
+        return (v.strip() or None) if v is not None else None
+
+    @model_validator(mode="after")
+    def _levels(self) -> EntryInput:
+        check_levels(self.target_price, self.stop_price, self.currency)
+        return self
+
+
+def check_levels(target: float | None, stop: float | None, currency: str | None) -> None:
+    if (target is not None or stop is not None) and not currency:
+        raise ValueError("A target or stop price needs its currency.")

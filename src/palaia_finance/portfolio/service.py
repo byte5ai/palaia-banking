@@ -91,6 +91,15 @@ def instrument_out(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def symbol_out(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "service": row["service"],
+        "symbol": row["symbol"],
+        "exchange": row.get("exchange"),
+        "provider_symbol": row.get("provider_symbol"),
+    }
+
+
 def portfolio_out(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": row["id"],
@@ -399,7 +408,24 @@ class PortfolioService:
         if existing is not None:
             return existing, None
         row = store.add_instrument(**fields)
-        return row, {"action": "added", "entity": "instrument", "after": instrument_out(row)}
+        change: dict[str, Any] = {
+            "action": "added",
+            "entity": "instrument",
+            "after": instrument_out(row),
+        }
+        listing = fields.get("_listing")
+        if listing:
+            # The resolving service's own symbol, kept with the instrument
+            # so its symbols per service (6.5) need no second request.
+            kept = store.put_symbol(
+                int(row["id"]),
+                listing["service"],
+                listing["symbol"],
+                listing.get("exchange"),
+                listing.get("provider_symbol"),
+            )
+            change["symbols"] = [symbol_out(kept)] if kept else []
+        return row, change
 
     async def _search(self, call: Call, inp: InstrumentInput) -> dict[str, Any]:
         fields: dict[str, Any] = {
@@ -451,6 +477,13 @@ class PortfolioService:
                 f"{match.get('exchange') or 'an unnamed exchange'}); quotes use that listing.",
             )
         fields["resolved_by"] = env.provider
+        if match.get("symbol"):
+            fields["_listing"] = {
+                "service": env.provider,
+                "symbol": match["symbol"],
+                "exchange": match.get("exchange"),
+                "provider_symbol": match.get("provider_symbol"),
+            }
         return fields
 
     # ------------------------------------------------------ portfolios
@@ -1070,9 +1103,12 @@ class PortfolioService:
             stale=is_stale(stamp.date(), today, max_age),
         )
 
-    def _check(self, call: Call, inst: dict[str, Any], priced: Priced) -> Check:
+    def _check(
+        self, call: Call, inst: dict[str, Any], priced: Priced, *, keep: bool = True
+    ) -> Check:
         """Plausibility (section 7); keeps the last valuation price when the
-        valuation counts and its service allows storing."""
+        valuation counts, its service allows storing and ``keep`` is set (a
+        watchlist reads prices but values nothing, so it keeps none)."""
         key = (int(inst["id"]), f"{priced.provider}|{priced.currency}|{priced.value!r}")
         if key in call.checks:
             return call.checks[key]
@@ -1097,7 +1133,7 @@ class PortfolioService:
             self.settings.jump_threshold(str(inst.get("type") or "other")),
             confirmed,
         )
-        if result.counts and priced.storable:
+        if keep and result.counts and priced.storable:
             try:
                 store.save_valuation_price(
                     inst_id,

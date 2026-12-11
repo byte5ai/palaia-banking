@@ -46,7 +46,15 @@ All notable changes to this add-on. The format follows
   `portfolio_corporate_action`, `portfolio_transactions`, `portfolio_list`,
   `portfolio_closed`, `portfolio_holdings_history`, `portfolio_confirm_price`,
   `price_supply`. Write tools report every change.
-- Settings `market_data_tools` and `portfolio_tools` switch the tool groups;
+- Watchlists in the same database: any number, named; entries with an
+  instrument resolved once, its symbol per active service, a note and an
+  optional target and stop price with currency and unit. Tools
+  `watchlist_create`, `watchlist_delete`, `watchlist_add`, `watchlist_edit`,
+  `watchlist_remove` and `watchlist_list`, which optionally adds the current
+  price, its plausibility and whether the target or stop is reached; a
+  watchlist never stores a price.
+- Settings `market_data_tools`, `portfolio_tools` and `watchlist_tools`
+  switch the tool groups;
   `supplied_price_max_age`, `provisional_match_days` and `jump_thresholds`
   tune the portfolio.
 - Container image for linux/amd64 and linux/arm64 under palaia's add-on

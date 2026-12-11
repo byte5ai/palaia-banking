@@ -2,7 +2,7 @@
 
     python - <mcp url> <check> [<unknown service set in SERVICES>]
 
-basic:      initialize, the market data and portfolio tools with their
+basic:      initialize, the market data, portfolio and watchlist tools with their
             read-only and write annotations, coverage without services, and
             one live call (fx_convert through the ECB rates) that proves
             egress and TLS work in the image.
@@ -29,6 +29,7 @@ READ_TOOLS = {
     "portfolio_closed",
     "portfolio_holdings_history",
     "portfolio_transactions",
+    "watchlist_list",
 }
 WRITE_TOOLS = {
     "portfolio_create",
@@ -42,6 +43,11 @@ WRITE_TOOLS = {
     "portfolio_confirm_price",
     "portfolio_link_cointracking",
     "price_supply",
+    "watchlist_create",
+    "watchlist_delete",
+    "watchlist_add",
+    "watchlist_edit",
+    "watchlist_remove",
 }
 
 
