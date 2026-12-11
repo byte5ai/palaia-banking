@@ -425,8 +425,8 @@ least because it holds the owner's memory with sensitive content.
    notices. A row that fails validation is dropped and reported as a warning,
    never taken over silently.
 
-Each adapter is tested against recorded responses of its service, without a
-live call; the unit rules from section 7 are covered there.
+Each adapter is tested against made-up responses in the documented shape of its
+service, without a live call; the unit rules from section 7 are covered there.
 
 ### 9.3 Result envelope and credentials
 

@@ -1,8 +1,7 @@
-"""CoinMarketCap, against responses recorded on 2026-12-10.
+"""CoinMarketCap, against made-up responses in the documented v3 shape.
 
-The quote answers come from the keyless public API, which CoinMarketCap
-documents as returning the same shape as the keyed API; the bad-key answer
-comes from the keyed API. The 429 body follows the documented error table.
+The fixtures hold invented values (see tests/fixtures/README.md). The 429
+body follows the documented error table.
 """
 
 from __future__ import annotations
@@ -30,11 +29,11 @@ def test_symbol_picks_best_ranked_active_coin_and_says_so():
     res = _adapter().crypto_quote_transform(fixture("coinmarketcap/v3_quotes_btc_eur.json"), req)
     q = res.data
     assert (q.coin, q.vs_currency, q.provider_symbol) == ("BTC", "EUR", "1")
-    assert q.price == pytest.approx(44407.86304501568)
-    assert q.change_24h_pct == pytest.approx(-2.740492055599)
-    assert q.volume_24h == pytest.approx(35667153695.93923)
-    assert q.market_cap == pytest.approx(893482873875.987)
-    assert q.time == datetime(2026, 12, 10, 12, 57, 1, tzinfo=UTC)
+    assert q.price == pytest.approx(40000.0)
+    assert q.change_24h_pct == pytest.approx(-2.5)
+    assert q.volume_24h == pytest.approx(30000000000.0)
+    assert q.market_cap == pytest.approx(800000000000.0)
+    assert q.time == datetime(2026, 1, 15, 10, 0, 1, tzinfo=UTC)
     assert q.extras["coinmarketcap_name"] == "Bitcoin"
     assert q.extras["coinmarketcap_rank"] == 1
     # 14 coins use BTC; 9 are active with a price, so 8 others were passed over.
@@ -46,7 +45,7 @@ def test_symbol_picks_best_ranked_active_coin_and_says_so():
 
 def test_inactive_coins_without_price_are_never_chosen():
     raw = fixture("coinmarketcap/v3_quotes_btc_eur.json")
-    raw["data"] = [c for c in raw["data"] if c["id"] in (30938, 31469)]  # inactive, price null
+    raw["data"] = [c for c in raw["data"] if c["id"] in range(90001, 90006)]  # inactive, price null
     with pytest.raises(NotCovered, match="no coin with the symbol BTC has a price"):
         _adapter().crypto_quote_transform(raw, CryptoQuoteRequest(coin="BTC"))
 

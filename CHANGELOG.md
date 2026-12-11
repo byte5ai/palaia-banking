@@ -17,7 +17,8 @@ All notable changes to this add-on. The format follows
   key, coinmarketcap with a key for its API terms and higher limits. The setting
   `services` chooses them and their order.
 - Indicators SMA, EMA, RSI, MACD, Bollinger bands and ATR, checked against
-  StockCharts' reference spreadsheets.
+  reference values from an independent implementation of the textbook
+  definitions (`tests/fixtures/indicators/make_reference.py`).
 - Terms check per service in `docs/providers/`.
 - Container image for linux/amd64 and linux/arm64 under palaia's add-on
   posture, smoke test, and palaia's catalog entry with its check.

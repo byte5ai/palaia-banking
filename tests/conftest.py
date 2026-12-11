@@ -14,7 +14,7 @@ def anyio_backend():
 
 
 def fixture(path: str):
-    """A recorded service response (JSON) from tests/fixtures."""
+    """A service response (JSON) from tests/fixtures."""
     return json.loads((FIXTURES / path).read_text())
 
 

@@ -1,0 +1,9 @@
+{
+ "status": {
+  "timestamp": "2026-01-15T10:01:05.000Z",
+  "error_code": "400",
+  "error_message": "Invalid value for 'convert': 'XXQ'",
+  "elapsed": 0,
+  "credit_count": 0
+ }
+}

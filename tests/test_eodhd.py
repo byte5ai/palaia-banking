@@ -1,5 +1,5 @@
-"""EODHD, against recorded responses (demo key, 2026-12-10) and the search
-response example from EODHD's documentation (the demo key cannot search)."""
+"""EODHD, against made-up responses in the documented shape (quote, daily,
+weekly and intraday history, search; see tests/fixtures/README.md)."""
 
 from __future__ import annotations
 
@@ -29,18 +29,18 @@ def test_mic_mapping_from_the_exchange_list():
     assert MIC_TO_CODE["XLON"] == "LSE"
 
 
-def test_quote_from_recorded_realtime():
+def test_quote_from_realtime():
     resolved = {"ticker": "AAPL.US", "code": "US", "symbol": "AAPL"}
     res = _adapter().quote_transform(
         {"resolved": resolved, "body": fixture("eodhd/realtime_aapl.json")},
         QuoteRequest(instrument=InstrumentRef(symbol="AAPL", exchange="XNAS")),
     )
     q = res.data
-    assert (q.price.value, q.price.currency, q.price.unit) == (352.27, "USD", "USD")
-    assert q.previous_close == 354.05 and q.volume == 30174252
+    assert (q.price.value, q.price.currency, q.price.unit) == (100.0, "USD", "USD")
+    assert q.previous_close == 101.0 and q.volume == 1000000
     assert q.time == datetime.fromtimestamp(1796850000, UTC)
     assert q.delay_minutes == 15 and q.instrument.provider_symbol == "AAPL.US"
-    assert q.extras["eodhd_change_pct"] == -0.5028
+    assert q.extras["eodhd_change_pct"] == -0.9901
 
 
 def test_london_prices_are_pence():
@@ -77,7 +77,7 @@ def test_daily_and_weekly_history():
     )
     first = res.data.bars[0]
     assert first.time == datetime(2026, 11, 2, tzinfo=UTC)
-    assert (first.close, first.adjusted_close) == (338.32, 338.0631)
+    assert (first.close, first.adjusted_close) == (99.71, 99.6103)
     assert res.data.currency == "USD"
     week = _adapter().history_transform(
         {"resolved": resolved, "body": fixture("eodhd/eod_aapl_w.json")},
@@ -95,9 +95,9 @@ def test_intraday_history_uses_timestamps():
     assert res.data.bars[0].time == datetime(2025, 12, 5, 14, 30, tzinfo=UTC)
 
 
-def test_search_from_documentation_example():
+def test_search_listings():
     res = _adapter().search_instrument_transform(
-        fixture("eodhd/search_apple_docs_example.json"), SearchRequest(query="apple")
+        fixture("eodhd/search_apple.json"), SearchRequest(query="apple")
     )
     us, ba = res.data.instruments
     # "US" stands for several MICs at EODHD, so the listing keeps no single MIC.
@@ -117,7 +117,7 @@ def test_search_from_documentation_example():
 @respx.mock
 async def test_isin_resolves_to_primary_listing_then_quotes():
     search = respx.get(f"{BASE}/search/US0378331005").mock(
-        return_value=httpx.Response(200, json=fixture("eodhd/search_apple_docs_example.json"))
+        return_value=httpx.Response(200, json=fixture("eodhd/search_apple.json"))
     )
     rt = respx.get(f"{BASE}/real-time/AAPL.US").mock(
         return_value=httpx.Response(200, json=fixture("eodhd/realtime_aapl.json"))
@@ -133,7 +133,7 @@ async def test_isin_resolves_to_primary_listing_then_quotes():
 @respx.mock
 async def test_isin_on_an_exchange_without_listing():
     respx.get(f"{BASE}/search/US0378331005").mock(
-        return_value=httpx.Response(200, json=fixture("eodhd/search_apple_docs_example.json"))
+        return_value=httpx.Response(200, json=fixture("eodhd/search_apple.json"))
     )
     with pytest.raises(NotCovered, match="no listing of US0378331005 on XETR"):
         await _adapter().run(
