@@ -55,6 +55,9 @@ e) Providers are named factually only: no logos, no suggestion of a
    partnership.
 f) If a provider changes its terms so that the use is no longer allowed, its
    adapter is removed in the next release.
+g) Where the terms leave a point open, the restrictive reading applies: no
+   adapter, or no storage beyond a short cache. Providers are not asked for
+   clarification.
 
 ## 4. Services: first selection
 
@@ -66,40 +69,103 @@ f) If a provider changes its terms so that the use is no longer allowed, its
   The key belongs to one person; business use is not covered. Xetra,
   Frankfurt, Stuttgart, more than 30 years of daily history, own MCP server.
   No derivatives.
-- **Twelve Data** (key) [unchecked] EU prices from Cboe Europe, ISIN search only
-  as an add-on package, own MCP server.
-- **Alpha Vantage** (key) [unchecked] Xetra included, free 25 calls/day.
-- **Massive/Polygon** (key) [unchecked] US markets only.
-- **Finnhub, Financial Modeling Prep, Marketstack** (key) [unchecked]
-  candidates.
+- **Twelve Data** (key) [checked 2026-12-11, terms of 2026-11-28] EU prices
+  from Cboe Europe, ISIN search only as an add-on package, own MCP server.
+  Allowed with conditions: free tier not for commercial purposes, licence for
+  internal use including "computerized systems expressly authorized by
+  Customer"; no AI clause; caching only "beyond permitted timeframes specified
+  in the Documentation" is forbidden, and the documentation names none (it
+  recommends caching); no redistribution, no notice. Restrictive reading:
+  cache only, no permanent price history.
+- **Alpha Vantage** (key) [checked 2026-12-11, undated terms] Xetra included,
+  free 25 calls/day. Allowed: "personal, non-commercial use"; no AI, storage or
+  notice clause. Economic indicators additionally fall under the FRED terms.
+- **Massive (formerly Polygon)** (key) [checked 2026-12-11, terms for
+  individuals of 2026-11-24] US markets only. Allowed with conditions: own
+  personal, non-commercial purposes; a tool "that processes Information only on
+  your behalf … is not anyone else", but it "may not use the Information for
+  its own purposes"; no training of AI models; storing allowed, delete within
+  30 days after the licence ends; keep trademarks in the data.
+- **Financial Modeling Prep** (key) [checked 2026-12-11, terms of 2026-11-17
+  with AI Use Policy] Allowed with conditions: expressly allows "providing FMP
+  Data to a personal artificial intelligence assistant … solely for your own
+  individual use", but only if the AI provider may not train on the inputs or
+  outputs, or that use is turned off; no training or evaluating of models; no
+  repository that works as "a standalone copy, archive, database", so no long
+  price history. Open: §4(a) forbids relaying data "through any third-party AI
+  platform" with one's key; a self-hosted add-on under the user's own key is
+  probably covered by §2, not stated expressly. No adapter (restrictive
+  reading, rule g).
+- **Finnhub** (key) [checked 2026-12-11, undated terms] Personal use allowed;
+  no redistribution or sharing "with anyone or any 3rd party without written
+  approval", no AI clause. Unclear whether passing data to a hosted AI model
+  counts as sharing; no adapter; no confirmation is
+  requested (decided 2026-12-11). Data
+  must be deleted when the subscription ends.
+- **Marketstack** (key) [checked 2026-12-11, APILayer agreement] The free plan
+  is very likely "Freeware … solely for Customer's own testing and evaluation
+  purposes"; not suitable for ongoing use. No adapter for now.
 
 ### German leveraged products and current prices of German exchanges
 
-- **Deutsche Börse, delayed MiFIR data** (no key) [checked] Xetra, Börse
-  Frankfurt, Frankfurt certificates (post-trade only), Tradegate, Eurex.
-  15 minutes delayed, file list through a JSON interface, JSON.gz, about 24 h
-  available, no history. Free as long as not commercialised.
-  Open: automated retrieval is not regulated explicitly. Whether Market Data
-  Policy §10 (licence for use in AI solutions) also applies to delayed data is
-  unclear. Only whole-market files exist (Frankfurt certificates ≈ 655 MB gz a
-  day); whether a single price can be extracted economically is open.
-- **Börse Stuttgart, delayed MiFIR data** (no key) [checked] XSTU, XSTF (Euwax
-  derivatives), XSTP, XCTS. Minute files, about 3 days available, links only on
-  an HTML page; download without a key tested. Open: as for Deutsche Börse.
-- **gettex delayed data** [unchecked] natural persons only, private use only, no
-  redistribution. Whether a self-hosted add-on qualifies is open.
+Legal basis for all exchanges (checked 2026-12-11): MiFIR Art. 13(2)
+requires trade data "free of charge 15 minutes after publication in a format
+that is machine-readable and usable for all users, including retail
+investors". Delegated Regulation (EU) 2025/1156 (applies since 2026-08-23)
+requires access "without requiring any type of registration" (Art. 23) and
+files that "allow clients to automate data extraction" (Art. 25(b)); ESMA
+guideline 18 (ESMA70-156-4305): "It should be possible for a user to
+automatize the data extraction." Valuing one's own portfolio is internal use
+that should not be charged (guideline 19).
+
+- **Deutsche Börse, delayed MiFIR data** (no key) [checked 2026-12-11] Xetra,
+  Börse Frankfurt, Frankfurt certificates (post-trade only, so last trades and
+  no bid/ask), Tradegate, Eurex. 15 minutes delayed, file list through a JSON
+  interface, JSON.gz, about 24 h available, no history. Allowed with
+  conditions: the delayed-data terms grant a free right of use "if the Delayed
+  Data User does not commercialize the Delayed Data" (passing it on for a fee
+  or selling services on it); nothing forbids automated access or storing.
+  Market Data Policy §10 (AI) addresses licensed customers and fees for
+  real-time data; §11 refers delayed data to the separate terms, which have no
+  AI clause, so §10 does not apply (not confirmed by Deutsche Börse). Only
+  whole-market files exist (Frankfurt certificates ≈ 655 MB gz a day); whether
+  a single price can be extracted economically is open.
+- **Börse Stuttgart, delayed MiFIR data** (no key) [checked 2026-12-11] XSTU,
+  XSTF (Euwax derivatives), XSTP, XCTS. Minute files, about 3 days available,
+  links only on an HTML page; the leverage-product file is pre-trade, so bid
+  and ask are likely (fields not verified). Unclear: the download notice allows
+  use without passing the data on to "other persons or third parties", but the
+  website terms of 2017-02-20 forbid accessing prices "automatically without
+  the interaction of a natural person", which contradicts Art. 25(b) of the
+  regulation above. No adapter: no confirmation is requested (decided
+  2026-12-11).
+- **gettex delayed data** (no key) [checked 2026-12-11] MUND (leverage
+  products) and MUNC, CSV every 15 minutes. Allowed for a natural person
+  "exclusively for his/her private purposes", no disclosure "to third
+  parties"; nothing on automated access or storage. Open: whether passing
+  prices to a hosted AI model counts as disclosure to a third party; with a
+  local model it does not. No adapter; no confirmation is
+  requested (decided 2026-12-11).
 - **Interactive Brokers** (account) [unchecked] data packages for
   Frankfurt/Xetra and Stuttgart including Euwax. Only community MCP servers.
   Later stage.
-- **TradingView, official MCP server** (subscription) [partly checked] daily
-  limit per plan. Two German leveraged products tested were not found.
+- **TradingView, official MCP server** (subscription) [checked 2026-12-11]
+  daily limit per plan. Two German leveraged products tested were not found.
+  Allows an AI client "that you personally use" to process data "solely to
+  answer your own requests", with the AI provider's training opt-out turned on;
+  forbids caching or storing to build a database or archive. palaia would only
+  connect to it; no prices are stored.
 - Until a service covers leveraged products: supplied prices (6.4), for
   example from the bank's depot holdings (section 8).
 
 ### Crypto
 
-- **CoinGecko** (no key or demo key) [partly checked] required notice
-  "Powered by CoinGecko", about 5 calls/minute, coarse candles.
+- **CoinGecko** (no key or demo key) [checked 2026-12-11, API terms of
+  2025-09-05] required notice "Powered by CoinGecko" (at least font size 10),
+  about 5 calls/minute, coarse candles. No AI clause. Caching "not encouraged";
+  if cached, refresh "at least every 24 hours", so no permanent price history.
+  The keyless API is meant for testing and not for "scheduled polling"; the
+  adapter uses it only on request.
 - **CoinMarketCap** (key optional; Basic plan free) [checked] The personal terms allow
   viewing, downloading and caching for one's own use. No redistribution, no
   sharing of the key, no commercial use, storage only as a cache. No AI clause
@@ -538,10 +604,9 @@ service, without a live call; the unit rules from section 7 are covered there.
   liability law (ProdHaftG § 2 No. 3, in force since 2026-12-09); the terms of
   use next to the MIT licence; the ZAG reading for rented servers and the
   beta; a German liability notice next to MIT. Who reviews it is open.
-- May the exchanges' delayed data files be fetched automatically? Does
-  Deutsche Börse's §10 (use in AI) also apply to delayed data?
-- Check the terms of the [unchecked] services, especially clauses on AI and
-  LLMs.
+- Several services require that the AI provider may not train on the user's
+  conversations (FMP, TradingView). The setup notes ask every user to turn
+  that use off in their AI app.
 - How are German leveraged products covered permanently, beyond supplied
   prices from the bank?
 - Tax figures: deliberately not in the first step. The data from 6.3 (FIFO,
