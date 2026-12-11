@@ -106,18 +106,40 @@ class ClosedLot:
         return self.proceeds - self.fees - self.cost
 
 
+@dataclass(frozen=True)
+class LotCost:
+    """An open lot's cost as it stood at one point in time: in the currency
+    it was booked in, with the day the lot was opened (the day of the rate
+    that converts it, plan 7.1)."""
+
+    opened: date
+    cost: float | None
+    currency: str | None
+
+
 @dataclass
 class HoldingState:
-    """The holding of one instrument right after one transaction."""
+    """The holding of one instrument right after one transaction.
+
+    The cost is kept per open lot, not summed: lots booked in different
+    currencies only add up after conversion, which is the caller's step.
+    """
 
     instrument_id: int
     date: date
     transaction_id: int
     type: str
     quantity: float
-    cost: float | None
-    currencies: list[str]
+    lots: list[LotCost]
     linked_from: int | None = None
+
+    def booked_in(self) -> dict[str, float]:
+        """The known cost of the open lots per booking currency."""
+        out: dict[str, float] = {}
+        for lot in self.lots:
+            if lot.cost is not None and lot.currency:
+                out[lot.currency] = out.get(lot.currency, 0.0) + lot.cost
+        return dict(sorted(out.items()))
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -126,8 +148,7 @@ class HoldingState:
             "transaction_id": self.transaction_id,
             "type": self.type,
             "quantity": self.quantity,
-            "cost": self.cost,
-            "cost_currencies": self.currencies,
+            "cost_booked_in": self.booked_in(),
             "linked_from_instrument_id": self.linked_from,
         }
 
@@ -183,9 +204,6 @@ def replay(rows: Iterable[dict[str, Any]]) -> Book:
     def state(instrument_id: int, row: dict[str, Any], linked_from: int | None = None) -> None:
         open_ = lots.get(instrument_id, [])
         qty = sum(lot.quantity for lot in open_)
-        costs = [lot.cost for lot in open_]
-        currencies = sorted({lot.currency for lot in open_ if lot.currency})
-        cost = None if any(c is None for c in costs) else sum(c for c in costs if c is not None)
         states.append(
             HoldingState(
                 instrument_id=instrument_id,
@@ -193,8 +211,7 @@ def replay(rows: Iterable[dict[str, Any]]) -> Book:
                 transaction_id=int(row["id"]),
                 type=str(row["type"]),
                 quantity=0.0 if _eq(qty, 0.0) else qty,
-                cost=cost if open_ else 0.0,
-                currencies=currencies,
+                lots=[LotCost(lot.opened, lot.cost, lot.currency) for lot in open_],
                 linked_from=linked_from,
             )
         )

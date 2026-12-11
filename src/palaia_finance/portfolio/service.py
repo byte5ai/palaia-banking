@@ -14,7 +14,7 @@ allows storing (plan 6.3, section 2).
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -1192,7 +1192,12 @@ class PortfolioService:
             positions.append(out)
         return positions, None
 
-    async def _cost(self, call: Call, lots: list[fifo.Lot], base: str) -> float | None:
+    async def _cost(
+        self, call: Call, lots: Sequence[fifo.Lot | fifo.LotCost], base: str
+    ) -> float | None:
+        """The lots' cost in ``base``, each lot converted at the ECB rate of
+        the day it was opened (plan 7.1); None when a lot's cost is unknown
+        or a rate is missing."""
         total = 0.0
         for lot in lots:
             if lot.cost is None or lot.currency is None:
@@ -1608,6 +1613,7 @@ class PortfolioService:
                 inst = await self.find(call, instrument)
                 ids = set(self.lineage(int(inst["id"])))
             states = [s for s in book.states if ids is None or s.instrument_id in ids]
+            base = row["base_currency"]
             out_states = []
             for s in states:
                 item = s.as_dict()
@@ -1615,6 +1621,13 @@ class PortfolioService:
                     "id": s.instrument_id,
                     "label": instrument_label(store.instrument(s.instrument_id)),
                 }
+                # Cost in the base currency, as portfolio_list gives it.
+                cost = await self._cost(call, s.lots, base)
+                item["cost"] = _round(cost)
+                item["currency"] = base
+                if cost is None:
+                    unknown = any(lot.cost is None or lot.currency is None for lot in s.lots)
+                    item["cost_missing"] = "unknown_cost" if unknown else "no_exchange_rate"
                 out_states.append(item)
             out: dict[str, Any] = {"portfolio": portfolio_out(row), "states": out_states}
             if valuation_dates:
