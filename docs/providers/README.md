@@ -13,7 +13,7 @@ result.
 | [openfigi](openfigi.md) | optional | allowed, notices | 2026-12-10 |
 | [kraken](kraken.md) | none | allowed for personal use | 2026-12-10 |
 | [eodhd](eodhd.md) | required | allowed for personal use | 2026-12-10 |
-| [massive](massive.md) | required | allowed for personal use, conditions | 2026-12-11 |
+| [massive](massive.md) | required | allowed for personal use, conditions; no storage | 2026-12-11 |
 | [alphavantage](alphavantage.md) | required | allowed for personal, non-commercial use | 2026-12-11 |
 | [coinmarketcap](coinmarketcap.md) | optional | allowed for personal use; keyless without storage | 2026-12-10 |
 | [coingecko](coingecko.md) | optional (Demo) | allowed with conditions: attribution, no storage; keyless not for polling | 2026-12-11 |

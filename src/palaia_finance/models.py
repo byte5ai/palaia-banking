@@ -135,11 +135,21 @@ class Quote(_Model):
 # --------------------------------------------------------------------- history
 
 
+#: What a history's open, high, low and close are on: ``as_traded`` the
+#: prices as they traded that day, for the shares as they were then;
+#: ``split_adjusted`` rescaled to today's share count after later splits.
+PriceBasis = Literal["as_traded", "split_adjusted"]
+
+
 class HistoryRequest(_Model):
     instrument: InstrumentRef
     start: date | None = None
     end: date | None = None
     interval: Interval = "1d"
+    #: The basis the caller needs; None leaves it to the service. A service
+    #: that can deliver either delivers the one asked for; the result's
+    #: ``basis`` always says which one it is.
+    basis: PriceBasis | None = None
 
 
 class Bar(_Model):
@@ -158,6 +168,9 @@ class History(_Model):
     interval: Interval
     currency: str
     unit: str
+    #: The basis of every bar's open, high, low and close (``adjusted_close``
+    #: is adjusted in any case). Required, so no service leaves it unsaid.
+    basis: PriceBasis
     bars: list[Bar]
     extras: dict[str, Any] = Field(default_factory=dict)
 

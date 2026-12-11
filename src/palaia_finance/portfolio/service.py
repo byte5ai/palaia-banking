@@ -448,16 +448,30 @@ class PortfolioService:
         fields["_asked"] = env.provider
         matches = (env.data or {}).get("instruments") or []
         match = _pick(matches, inp)
-        if match is None or not _storable(env):
+        storable = _storable(env)
+        if match is None or not storable:
             if inp.isin is None and inp.symbol is None:
-                raise PortfolioError(
-                    f"The WKN {inp.wkn} could not be resolved by an active service; name the "
-                    "security by ISIN or by symbol and exchange."
+                why = (
+                    "could not be resolved by an active service"
+                    if match is None
+                    else f"was resolved only by {env.provider}, which forbids storing its results"
                 )
-            call.warn(
-                "not_resolved",
-                f"{inp.label()}: no active service could resolve it; stored as given.",
-            )
+                raise PortfolioError(
+                    f"The WKN {inp.wkn} {why}; name the security by ISIN or by symbol and exchange."
+                )
+            if match is None:
+                call.warn(
+                    "not_resolved",
+                    f"{inp.label()}: no active service could resolve it; stored as given.",
+                )
+            else:
+                # The service's name, FIGI, type and listing may not be kept.
+                call.warn(
+                    "not_stored",
+                    f"{inp.label()}: {env.provider} forbids storing its results; stored as "
+                    "given, without its name or listing.",
+                    env.provider,
+                )
             return fields
         fields["name"] = match.get("name")
         fields["figi"] = match.get("figi")
@@ -1678,10 +1692,23 @@ class PortfolioService:
                         ),
                         start=start,
                         end=end,
+                        # The quantities held on a past day are the shares
+                        # as they were then; only as-traded closes match them.
+                        basis="as_traded",
                     ),
                     what=f"price history for {instrument_label(inst)}",
                 )
                 call.took(env)
+                if env.data and env.data.get("basis") != "as_traded":
+                    call.warn(
+                        "price_basis",
+                        f"{instrument_label(inst)}: {env.provider} delivered closes adjusted "
+                        "for later splits, which do not match the quantities held then; left "
+                        "unpriced.",
+                        env.provider,
+                    )
+                    closes[inst_id] = None
+                    continue
                 closes[inst_id] = (
                     (env.data["bars"], env.data["currency"], env.data["unit"]) if env.data else None
                 )

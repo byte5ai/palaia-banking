@@ -76,6 +76,9 @@ class Market(Adapter):
         self.search: list[dict[str, Any]] = []
         self.holdings: list[dict[str, Any]] | None = None
         self.closes: dict[str, list[tuple[str, float]]] = {}
+        #: The basis the history delivers; None: the one asked for.
+        self.history_basis: str | None = None
+        self.history_asked: list[str | None] = []
         self.calls: list[str] = []
 
     async def run(self, tool: str, request: Any) -> Result:
@@ -140,6 +143,7 @@ class Market(Adapter):
             from palaia_finance.models import Bar, History
 
             isin = request.instrument.isin
+            self.history_asked.append(request.basis)
             bars = [Bar(time=f"{d}T00:00:00Z", close=c) for d, c in self.closes.get(isin, [])]
             return Result(
                 data=History(
@@ -147,6 +151,7 @@ class Market(Adapter):
                     interval="1d",
                     currency="EUR",
                     unit="EUR",
+                    basis=self.history_basis or request.basis or "as_traded",
                     bars=bars,
                 )
             )
@@ -1176,3 +1181,22 @@ async def test_valuation_over_time_fetches_closes_and_stores_none(tmp_path):
     vals = [(v["date"], v["value"]) for v in out["data"]["valuations"]]
     assert vals == [("2026-02-01", 110.0), ("2026-04-01", 78.0)]
     assert service.store.valuation_price(1) is None
+    assert market.history_asked == ["as_traded"]
+
+
+@pytest.mark.anyio
+async def test_split_adjusted_closes_never_value_past_holdings(tmp_path):
+    service, market = make(tmp_path)
+    pid = await new_portfolio(service)
+    await book(
+        service, pid, type="buy", date=date(2026, 1, 5), quantity=10, price=10.0, currency="EUR"
+    )
+    market.closes[ALPHA] = [("2026-01-30", 11.0)]
+    # A service that delivers adjusted closes although as-traded ones were
+    # asked for: they do not match the quantities held then.
+    market.history_basis = "split_adjusted"
+    out = await service.holdings_history(pid, None, [date(2026, 2, 1)])
+    (val,) = out["data"]["valuations"]
+    assert (val["value"], val["complete"]) == (0.0, False)
+    assert val["positions"][0]["value"] is None
+    assert "price_basis" in [w["code"] for w in out["warnings"]]

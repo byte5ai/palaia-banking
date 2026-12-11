@@ -17,7 +17,7 @@ These tools only read.
 | `coverage` | Which services are active, ready or missing a key, what each covers, their limits and notices |
 | `search_instrument` | Stocks, ETFs and other securities by name, ISIN, WKN or ticker |
 | `quote` | The latest price of a security (by ISIN, or symbol and exchange MIC) |
-| `history` | Price bars of a security (1m, 5m, 1h, 1d, 1w, 1mo) |
+| `history` | Price bars of a security (1m, 5m, 1h, 1d, 1w, 1mo); `basis` says whether they are as traded or adjusted for later splits |
 | `indicators` | SMA, EMA, RSI, MACD, Bollinger bands or ATR, computed from the fetched history of a security or coin |
 | `fx_convert` | An amount in another currency, at the ECB reference rate of a day |
 | `crypto_quote` | The latest price of a coin |
@@ -111,7 +111,7 @@ works with `frankfurter, openfigi, kraken, coinmarketcap`.
 | `openfigi` | optional | `search_instrument` | [identifiers](docs/providers/openfigi.md) |
 | `kraken` | none | `crypto_quote`, `crypto_history` | [personal use](docs/providers/kraken.md) |
 | `eodhd` | EODHD API key | `search_instrument`, `quote`, `history` | [personal use](docs/providers/eodhd.md) |
-| `massive` | Massive API key | `search_instrument`, `quote` (previous close), `history` (daily); US only | [personal use, conditions](docs/providers/massive.md) |
+| `massive` | Massive API key | `search_instrument`, `quote` (previous close), `history` (daily); US only | [personal use, conditions, no storage](docs/providers/massive.md) |
 | `alphavantage` | Alpha Vantage API key | `search_instrument`, `quote` (end of day), `history` (daily) | [personal, non-commercial use](docs/providers/alphavantage.md) |
 | `coinmarketcap` | optional | `crypto_quote` | [personal use](docs/providers/coinmarketcap.md) |
 | `coingecko` | optional (free Demo key) | `crypto_quote`, `crypto_history` | [attribution, no storage](docs/providers/coingecko.md) |

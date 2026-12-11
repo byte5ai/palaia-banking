@@ -10,7 +10,11 @@ API: https://api.massive.com, the key as ``Authorization: Bearer`` header
   Stocks plans; the snapshot endpoints are not in the free Stocks Basic
   plan, so the adapter does not use them.
 - ``/v2/aggs/ticker/{ticker}/range/1/day/{from}/{to}``: daily bars,
-  split-adjusted by default. Basic: two years back.
+  split-adjusted by default, as traded with ``adjusted=false``. The
+  ``history`` tool keeps the split-adjusted default (a series without
+  jumps at splits); a caller that pairs closes with the shares held at the
+  time (the portfolio's past valuations) asks for ``as_traded``. Basic: two
+  years back.
 
 Errors: 401 unknown or missing key; 403 with status ``NOT_AUTHORIZED`` when
 the plan does not include the data or the period (on Basic a trading day is
@@ -61,6 +65,13 @@ from .base import (
 
 BASE = "https://api.massive.com"
 CURRENCY = "USD"
+
+#: Every Massive result: not to be stored. The Market Data Terms require
+#: ending use and deleting stored copies within 30 days after the licence
+#: ends, which the add-on cannot see; so the restrictive reading applies
+#: (plan 3g): prices, valuation references, instrument data and the
+#: symbols of watchlist instruments from Massive are never written to disk.
+NOT_STORABLE: dict[str, Any] = {"storage_allowed": False}
 
 #: Operating MICs of US equity venues (ISO 10383). Massive covers US markets
 #: only; a request for any other exchange is not covered.
@@ -162,7 +173,8 @@ class Massive(Adapter):
     #: which the adapter reports and never retries; paid plans have none, so
     #: the add-on sets no lower limit of its own.
     rate_limit: ClassVar[tuple[int, float] | None] = None
-    #: The terms allow storing; answers are kept in memory for a minute.
+    #: Answers are kept in memory for a minute and never written to disk:
+    #: every result says storage_allowed false (docs/providers/massive.md).
     cache_ttl: ClassVar[float | None] = 60.0
 
     # ------------------------------------------------------------- shared
@@ -316,7 +328,9 @@ class Massive(Adapter):
         if not instruments:
             raise NotCovered(f"{self.title}: no usable result for {request.query!r}.")
         return Result(
-            data=SearchResult(instruments=instruments[: request.limit]), warnings=warnings
+            data=SearchResult(instruments=instruments[: request.limit]),
+            warnings=warnings,
+            extras=dict(NOT_STORABLE),
         )
 
     # ------------------------------------------------------------------ quote
@@ -364,7 +378,9 @@ class Massive(Adapter):
             raise AdapterError(
                 f"{self.title}: the close for {resolved['ticker']} is malformed."
             ) from exc
-        return Result(data=quote, warnings=self._assumed_us_warning(resolved))
+        return Result(
+            data=quote, warnings=self._assumed_us_warning(resolved), extras=dict(NOT_STORABLE)
+        )
 
     # ---------------------------------------------------------------- history
 
@@ -373,7 +389,8 @@ class Massive(Adapter):
             raise NotCovered(f"{self.title}: daily bars only, no {request.interval} bars.")
         end = request.end or last_complete_day()
         start = request.start or end - timedelta(days=DEFAULT_HISTORY_DAYS)
-        return {"ref": request.instrument, "start": start, "end": end}
+        basis = request.basis or "split_adjusted"
+        return {"ref": request.instrument, "start": start, "end": end, "basis": basis}
 
     async def history_fetch(self, params: dict[str, Any]) -> dict[str, Any]:
         resolved = await self._resolve(params["ref"])
@@ -382,13 +399,17 @@ class Massive(Adapter):
             f"/v2/aggs/ticker/{urlquote(ticker, safe='')}/range/1/day/"
             f"{params['start'].isoformat()}/{params['end'].isoformat()}"
         )
-        body = await self._api(path, {"adjusted": "true", "sort": "asc", "limit": 50000}, ticker)
+        adjusted = "true" if params["basis"] == "split_adjusted" else "false"
+        body = await self._api(path, {"adjusted": adjusted, "sort": "asc", "limit": 50000}, ticker)
         return {"resolved": resolved, "body": body}
 
     def history_transform(self, raw: dict[str, Any], request: HistoryRequest) -> Result:
         resolved, body = raw["resolved"], raw["body"]
         if not isinstance(body, dict):
             raise AdapterError(f"{self.title}: unexpected history answer.")
+        # The answer's own flag decides, not the request: a missing flag is
+        # Massive's default, adjusted.
+        basis = "as_traded" if body.get("adjusted") is False else "split_adjusted"
         bars: list[Bar] = []
         dropped = 0
         for row in _results(body):
@@ -426,10 +447,11 @@ class Massive(Adapter):
                 interval=request.interval,
                 currency=CURRENCY,
                 unit=CURRENCY,
+                basis=basis,
                 bars=bars,
-                extras={"massive_split_adjusted": body.get("adjusted") is not False},
             ),
             warnings=warnings,
+            extras=dict(NOT_STORABLE),
         )
 
 
