@@ -3,6 +3,7 @@ one pull request that carries the result of its terms check (plan 3b, 9.5)."""
 
 from __future__ import annotations
 
+from .alphavantage import AlphaVantage
 from .base import Adapter
 from .coingecko import CoinGecko
 from .coinmarketcap import CoinMarketCap
@@ -19,6 +20,7 @@ ALL_ADAPTERS: dict[str, type[Adapter]] = {
     for cls in (
         Eodhd,
         Massive,
+        AlphaVantage,
         Frankfurter,
         OpenFigi,
         Kraken,

@@ -8,8 +8,8 @@ All values in these fixtures are invented. They keep the JSON shape the
 adapters read, with round-ish numbers and consistent timestamps; they are not
 copies, excerpts or rewrites of a real response.
 
-- `coinmarketcap/`, `coingecko/`, `eodhd/`, `kraken/`, `massive/`,
-  `cointracking/getbalance.json`, `cointracking/getgains.json`
+- `alphavantage/`, `coinmarketcap/`, `coingecko/`, `eodhd/`, `kraken/`,
+  `massive/`, `cointracking/getbalance.json`, `cointracking/getgains.json`
 - `coingecko/rate_limited.json`, `coingecko/plan_restricted.json`,
   `coingecko/wrong_key.json`: error bodies with CoinGecko's documented error
   codes and invented text, which the adapter must never pass on.
@@ -17,6 +17,10 @@ copies, excerpts or rewrites of a real response.
   `massive/unknown_key.json`: error bodies in Massive's documented shape
   (`status` plus a message); the messages are invented and marked
   `PROVIDER-TEXT`, so a test can check that none reaches the user.
+- `alphavantage/error_*.json`, `alphavantage/information_*.json`,
+  `alphavantage/note_frequency.json`: Alpha Vantage's HTTP-200 error answers
+  (one `Error Message`, `Information` or `Note` field) with invented text
+  marked "Made-up test text".
 - `cointracking/no_key.json`, `cointracking/sign_incorrect.json`: the short
   error bodies of CoinTracking's API (an error code and a message).
 - `indicators/reference.json`: a made-up price series with expected indicator
