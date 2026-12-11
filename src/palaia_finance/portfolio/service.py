@@ -1,0 +1,1780 @@
+"""The portfolio tools (plan 6.1–6.4, section 7, 9.4).
+
+:class:`PortfolioService` is the one entry point to the portfolio data: the
+MCP tools, and later the CSV import and the dashboard view, go through it,
+so every booking passes the same checks (external reference, provisional
+replacement, FIFO holdings).
+
+Prices come only from the owner's active services through the router, or
+from supplied prices; they are fetched per call and never stored, except
+the last valuation price of an instrument, and that only when its service
+allows storing (plan 6.3, section 2).
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+
+from ..adapters.openfigi import isin_valid
+from ..envelope import Envelope, Metadata, Warning_
+from ..models import (
+    CryptoHistoryRequest,
+    CryptoPortfolioRequest,
+    CryptoQuoteRequest,
+    FxRequest,
+    HistoryRequest,
+    InstrumentRef,
+    QuoteRequest,
+    SearchRequest,
+)
+from ..router import Router
+from ..settings import Settings
+from ..units import check_currency
+from . import fifo
+from .models import (
+    InstrumentInput,
+    PortfolioInput,
+    SuppliedPriceInput,
+    TransactionInput,
+    check_booking,
+    money_unit,
+)
+from .plausibility import (
+    Check,
+    Reset,
+    check,
+    choose_reference,
+    is_stale,
+    to_major,
+    trading_days_between,
+)
+from .store import NotStorable, Store, StoreError
+
+PROVIDER = "palaia-finance"
+MAX_VALUATION_DATES = 12
+
+
+class PortfolioError(Exception):
+    """A request the portfolio refuses; the message says why and is safe to show."""
+
+
+# ------------------------------------------------------------------ helpers
+
+
+def instrument_label(row: dict[str, Any] | None) -> str:
+    if row is None:
+        return "?"
+    if row["kind"] == "crypto":
+        return str(row["coin"])
+    ident = row.get("isin") or row.get("symbol") or row.get("wkn") or f"#{row['id']}"
+    return f"{row['name']} ({ident})" if row.get("name") else str(ident)
+
+
+def instrument_out(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "kind": row["kind"],
+        "label": instrument_label(row),
+        "name": row.get("name"),
+        "isin": row.get("isin"),
+        "wkn": row.get("wkn"),
+        "symbol": row.get("symbol"),
+        "exchange": row.get("exchange"),
+        "coin": row.get("coin"),
+        "type": row.get("type"),
+        "currency": row.get("currency"),
+        "resolved_by": row.get("resolved_by"),
+    }
+
+
+def portfolio_out(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "broker": row.get("broker"),
+        "base_currency": row["base_currency"],
+        "kind": row["kind"],
+        "read_only": row["kind"] == "cointracking",
+    }
+
+
+def _round(value: float | None, digits: int = 6) -> float | None:
+    return None if value is None else round(value, digits)
+
+
+@dataclass
+class Priced:
+    """A current price for one instrument, as one call found it."""
+
+    value: float
+    currency: str
+    unit: str
+    provider: str
+    #: "service", "supplied" or "cointracking".
+    origin: str
+    storable: bool
+    time: datetime | None = None
+    previous_close: float | None = None
+    supplied_source: str | None = None
+    stale: bool = False
+    age_trading_days: int | None = None
+
+    @property
+    def major(self) -> float:
+        return to_major(self.value, self.unit)
+
+    def as_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "value": self.value,
+            "currency": self.currency,
+            "unit": self.unit,
+            "source": self.provider,
+            "time": self.time.isoformat() if self.time else None,
+        }
+        if self.origin == "supplied":
+            out["supplied"] = True
+            out["note"] = "supplied, not from a price service"
+            out["supplied_by"] = self.supplied_source
+            out["age_trading_days"] = self.age_trading_days
+            out["stale"] = self.stale
+        if self.origin == "cointracking":
+            out["note"] = "CoinTracking's own price for the linked portfolio"
+        return out
+
+
+@dataclass
+class Call:
+    """What one tool call collects: warnings, notices of the services used,
+    whether everything it returns may be stored, and per-call memos so one
+    call asks a service once per instrument or rate."""
+
+    warnings: list[Warning_] = field(default_factory=list)
+    notices: list[str] = field(default_factory=list)
+    services: list[str] = field(default_factory=list)
+    storable: bool = True
+    prices: dict[tuple[int, str], Priced | None] = field(default_factory=dict)
+    checks: dict[tuple[int, str], Check] = field(default_factory=dict)
+    rates: dict[tuple[str, str, date | None], float | None] = field(default_factory=dict)
+    cointracking: Envelope | None = None
+
+    def warn(self, code: str, message: str, provider: str | None = None) -> None:
+        if not any(w.code == code and w.message == message for w in self.warnings):
+            self.warnings.append(Warning_(code=code, message=message, provider=provider))
+
+    def took(self, env: Envelope) -> None:
+        for w in env.warnings:
+            if not any(x.code == w.code and x.message == w.message for x in self.warnings):
+                self.warnings.append(w)
+        if env.provider:
+            if env.provider not in self.services:
+                self.services.append(env.provider)
+            for notice in env.metadata.notices:
+                if notice not in self.notices:
+                    self.notices.append(notice)
+            if env.metadata.extras.get("storage_allowed") is False:
+                self.storable = False
+
+    def envelope(self, data: Any = None, error: str | None = None) -> dict[str, Any]:
+        return Envelope(
+            data=data,
+            provider=PROVIDER,
+            warnings=self.warnings,
+            metadata=Metadata(
+                notices=self.notices,
+                tried=self.services,
+                extras={"storage_allowed": self.storable},
+            ),
+            error=error,
+        ).model_dump(mode="json")
+
+
+@dataclass
+class Resolved:
+    """A stored instrument (``row``), or the fields to store for a new one."""
+
+    row: dict[str, Any] | None
+    fields: dict[str, Any] | None = None
+
+
+def _storable(env: Envelope) -> bool:
+    return env.metadata.extras.get("storage_allowed") is not False
+
+
+# ------------------------------------------------------------------ service
+
+
+class PortfolioService:
+    def __init__(
+        self,
+        settings: Settings,
+        router: Router,
+        open_store: Callable[[], Store] | None = None,
+        *,
+        today: Callable[[], date] | None = None,
+    ) -> None:
+        self.settings = settings
+        self.router = router
+        self._open_store = open_store or (lambda: Store.open(settings.data_dir))
+        self._store: Store | None = None
+        self.today = today or (lambda: datetime.now(UTC).date())
+
+    @property
+    def store(self) -> Store:
+        """Opened on first use, so an add-on with the portfolio switched off
+        never touches the data volume."""
+        if self._store is None:
+            self._store = self._open_store()
+        return self._store
+
+    def _call(self) -> Call:
+        call = Call()
+        for w in self.router.settings_warnings:
+            call.warnings.append(w)
+        return call
+
+    async def _guarded(self, run: Callable[[Call], Any]) -> dict[str, Any]:
+        call = self._call()
+        try:
+            data = await run(call)
+        except (PortfolioError, StoreError, fifo.FifoError) as exc:
+            return call.envelope(error=str(exc))
+        except sqlite3.IntegrityError as exc:
+            return call.envelope(error=f"The portfolio database refused the change: {exc}.")
+        return call.envelope(data=data)
+
+    # ---------------------------------------------------------- lookups
+
+    def _portfolio(self, portfolio_id: int) -> dict[str, Any]:
+        row = self.store.portfolio(portfolio_id)
+        if row is None:
+            raise PortfolioError(f"No portfolio with ID {portfolio_id}.")
+        return row
+
+    def _writable(self, portfolio_id: int) -> dict[str, Any]:
+        row = self._portfolio(portfolio_id)
+        if row["kind"] == "cointracking":
+            raise PortfolioError(
+                f"Portfolio {portfolio_id} is linked from CoinTracking and read-only; its "
+                "positions come from CoinTracking's balances."
+            )
+        return row
+
+    def _instrument(self, instrument_id: int) -> dict[str, Any]:
+        row = self.store.instrument(instrument_id)
+        if row is None:
+            raise PortfolioError(f"No instrument with ID {instrument_id}.")
+        return row
+
+    def _tx(self, tx_id: int) -> dict[str, Any]:
+        row = self.store.transaction_row(tx_id)
+        if row is None:
+            raise PortfolioError(f"No transaction with ID {tx_id}.")
+        return row
+
+    def tx_out(self, row: dict[str, Any]) -> dict[str, Any]:
+        inst = self.store.instrument(int(row["instrument_id"]))
+        out: dict[str, Any] = {
+            "id": row["id"],
+            "portfolio_id": row["portfolio_id"],
+            "instrument": {"id": row["instrument_id"], "label": instrument_label(inst)},
+            "type": row["type"],
+            "date": row["date"],
+            "quantity": row["quantity"],
+            "price": row["price"],
+            "currency": row["currency"],
+            "unit": row["unit"],
+            "fees": row["fees"],
+            "taxes": row["taxes"],
+            "note": row["note"],
+            "external_ref": row["external_ref"],
+            "provisional": bool(row["provisional"]),
+        }
+        if row["type"] in ("split", "corporate_action"):
+            out["ratio"] = {"from": row["ratio_from"], "to": row["ratio_to"]}
+        if row["type"] == "corporate_action":
+            new = self.store.instrument(int(row["new_instrument_id"]))
+            out["new_instrument"] = {"id": row["new_instrument_id"], "label": instrument_label(new)}
+        if row["type"] in ("buy", "delivery_in") and row["price"] is None:
+            out["cost"] = "unknown"
+        return out
+
+    def lineage(self, instrument_id: int) -> list[int]:
+        """The instrument and every instrument it came from by a change of
+        instrument, so queries on the new one include the time before."""
+        sources: dict[int, set[int]] = {}
+        for ca in self.store.corporate_actions():
+            if ca["type"] == "corporate_action":
+                sources.setdefault(int(ca["new_instrument_id"]), set()).add(
+                    int(ca["instrument_id"])
+                )
+        seen = [instrument_id]
+        todo = [instrument_id]
+        while todo:
+            for old in sorted(sources.get(todo.pop(), ())):
+                if old not in seen:
+                    seen.append(old)
+                    todo.append(old)
+        return seen
+
+    def _reset(self, instrument_id: int) -> Reset | None:
+        actions = [
+            ca
+            for ca in self.store.corporate_actions()
+            if int(ca["instrument_id"]) == instrument_id
+            or (
+                ca["new_instrument_id"] is not None
+                and int(ca["new_instrument_id"]) == instrument_id
+            )
+        ]
+        return Reset.of(actions)
+
+    # ------------------------------------------------------ resolution
+
+    async def find(self, call: Call, inp: InstrumentInput) -> dict[str, Any]:
+        """The stored instrument ``inp`` names; never stores one."""
+        resolved = await self.resolve(call, inp, create=False)
+        assert resolved.row is not None
+        return resolved.row
+
+    async def resolve(self, call: Call, inp: InstrumentInput, *, create: bool = True) -> Resolved:
+        """The stored instrument ``inp`` names, or what to store for it on
+        first use, resolved through the active services (plan 6.6). Nothing
+        is written here; :meth:`materialize` stores it inside the booking's
+        database transaction, so no await happens while that is open."""
+        store = self.store
+        if inp.instrument_id:
+            return Resolved(self._instrument(inp.instrument_id))
+        if inp.coin:
+            coin = inp.coin.strip().upper()
+            row = store.find_instrument(coin=coin)
+            if row is not None:
+                return Resolved(row)
+            if not create:
+                raise PortfolioError(f"No stored instrument for the coin {coin}.")
+            return Resolved(
+                None,
+                {
+                    "kind": "crypto",
+                    "coin": coin,
+                    "symbol": coin,
+                    "type": "crypto",
+                    "resolved_by": "caller",
+                },
+            )
+        if inp.isin and not isin_valid(inp.isin):
+            raise PortfolioError(f"{inp.isin} is not a valid ISIN (check digit).")
+        row = store.find_instrument(
+            isin=inp.isin, wkn=inp.wkn, symbol=inp.symbol, exchange=inp.exchange
+        )
+        if row is not None:
+            if inp.exchange and row.get("exchange") and inp.exchange != row["exchange"]:
+                call.warn(
+                    "assumption",
+                    f"{instrument_label(row)} is stored with the exchange {row['exchange']}; "
+                    f"used that stored instrument, not {inp.exchange}.",
+                )
+            return Resolved(row)
+        if not create:
+            raise PortfolioError(f"No stored instrument for {inp.label()}.")
+        fields = await self._search(call, inp)
+        return Resolved(None, fields)
+
+    def materialize(self, resolved: Resolved) -> tuple[dict[str, Any], dict[str, Any] | None]:
+        """Store a resolved instrument if it is new; ``(row, change)``."""
+        if resolved.row is not None:
+            return resolved.row, None
+        fields = resolved.fields or {}
+        store = self.store
+        existing = store.find_instrument(
+            isin=fields.get("isin"),
+            wkn=fields.get("wkn"),
+            symbol=fields.get("symbol"),
+            exchange=fields.get("exchange"),
+            coin=fields.get("coin"),
+        )
+        if existing is not None:
+            return existing, None
+        row = store.add_instrument(**fields)
+        return row, {"action": "added", "entity": "instrument", "after": instrument_out(row)}
+
+    async def _search(self, call: Call, inp: InstrumentInput) -> dict[str, Any]:
+        fields: dict[str, Any] = {
+            "kind": "security",
+            "isin": inp.isin,
+            "wkn": inp.wkn,
+            "symbol": inp.symbol,
+            "exchange": inp.exchange,
+            "type": inp.type or "other",
+            "resolved_by": "caller",
+        }
+        query = inp.isin or inp.wkn or inp.symbol or ""
+        env = await self.router.run(
+            "search_instrument",
+            SearchRequest(query=query, limit=20),
+            what=f"instrument search for {query!r}",
+        )
+        call.took(env)
+        matches = (env.data or {}).get("instruments") or []
+        match = _pick(matches, inp)
+        if match is None or not _storable(env):
+            if inp.isin is None and inp.symbol is None:
+                raise PortfolioError(
+                    f"The WKN {inp.wkn} could not be resolved by an active service; name the "
+                    "security by ISIN or by symbol and exchange."
+                )
+            call.warn(
+                "not_resolved",
+                f"{inp.label()}: no active service could resolve it; stored as given.",
+            )
+            return fields
+        fields["name"] = match.get("name")
+        fields["figi"] = match.get("figi")
+        if inp.type is None and match.get("type"):
+            fields["type"] = match["type"]
+        if inp.exchange is None or match.get("exchange") == inp.exchange:
+            fields["currency"] = match.get("currency")
+        if fields["isin"] is None and match.get("isin"):
+            same_symbol = inp.symbol is not None and match.get("symbol") == inp.symbol
+            if same_symbol and (inp.exchange is None or match.get("exchange") == inp.exchange):
+                fields["isin"] = match["isin"]
+        if fields["isin"] is None and fields["symbol"] is None:
+            # Only a WKN: quotes need a listing, so take the service's.
+            fields["symbol"] = match.get("symbol")
+            fields["exchange"] = match.get("exchange")
+            call.warn(
+                "assumption",
+                f"WKN {inp.wkn} resolved to {match.get('name')} ({match.get('symbol')} on "
+                f"{match.get('exchange') or 'an unnamed exchange'}); quotes use that listing.",
+            )
+        fields["resolved_by"] = env.provider
+        return fields
+
+    # ------------------------------------------------------ portfolios
+
+    async def create_portfolio(self, inp: PortfolioInput) -> dict[str, Any]:
+        async def run(call: Call) -> Any:
+            with self.store.transaction():
+                row = self.store.add_portfolio(inp.name, inp.broker, inp.base_currency)
+            return {
+                "changes": [{"action": "added", "entity": "portfolio", "after": portfolio_out(row)}]
+            }
+
+        return await self._guarded(run)
+
+    async def edit_portfolio(
+        self,
+        portfolio_id: int,
+        name: str | None = None,
+        broker: str | None = None,
+        base_currency: str | None = None,
+    ) -> dict[str, Any]:
+        async def run(call: Call) -> Any:
+            before = self._portfolio(portfolio_id)
+            fields: dict[str, Any] = {}
+            if name is not None:
+                fields["name"] = PortfolioInput(name=name).name
+            if broker is not None:
+                fields["broker"] = broker.strip() or None
+            if base_currency is not None:
+                fields["base_currency"] = check_currency(base_currency)
+            with self.store.transaction():
+                after = self.store.update_portfolio(portfolio_id, **fields)
+            changes = []
+            if after != before:
+                changes.append(
+                    {
+                        "action": "edited",
+                        "entity": "portfolio",
+                        "before": portfolio_out(before),
+                        "after": portfolio_out(after),
+                    }
+                )
+            return {"changes": changes}
+
+        return await self._guarded(run)
+
+    async def delete_portfolio(
+        self, portfolio_id: int, delete_transactions: bool = False
+    ) -> dict[str, Any]:
+        async def run(call: Call) -> Any:
+            row = self._portfolio(portfolio_id)
+            txs = self.store.transactions_of(portfolio_id)
+            if txs and not delete_transactions:
+                raise PortfolioError(
+                    f"Portfolio {portfolio_id} ({row['name']}) holds {len(txs)} transaction(s); "
+                    "deleting it deletes them too. Repeat with delete_transactions true to do so."
+                )
+            with self.store.transaction():
+                self.store.delete_portfolio(portfolio_id)
+            return {
+                "changes": [
+                    {
+                        "action": "deleted",
+                        "entity": "portfolio",
+                        "before": portfolio_out(row),
+                        "deleted_transactions": [t["id"] for t in txs],
+                    }
+                ]
+            }
+
+        return await self._guarded(run)
+
+    async def link_cointracking(self, name: str, base_currency: str) -> dict[str, Any]:
+        async def run(call: Call) -> Any:
+            existing = self.store.cointracking_portfolio()
+            if existing is not None:
+                call.warn(
+                    "unchanged",
+                    f"CoinTracking is linked already as portfolio {existing['id']} "
+                    f"({existing['name']}).",
+                )
+                return {"changes": [], "portfolio": portfolio_out(existing)}
+            inp = PortfolioInput(name=name, base_currency=base_currency)
+            if not any(a.name == "cointracking" for a in self.router.active):
+                call.warn(
+                    "settings",
+                    "The service cointracking is not active; add it to the services setting and "
+                    "enter its API key and secret, or the linked portfolio stays empty.",
+                )
+            with self.store.transaction():
+                row = self.store.add_portfolio(inp.name, None, inp.base_currency, "cointracking")
+            return {
+                "changes": [{"action": "added", "entity": "portfolio", "after": portfolio_out(row)}]
+            }
+
+        return await self._guarded(run)
+
+    # ---------------------------------------------------- transactions
+
+    def _check_portfolio(self, portfolio_id: int) -> None:
+        """Replay the portfolio; refuses a state FIFO cannot settle."""
+        fifo.replay(self.store.transactions_of(portfolio_id))
+
+    async def add_transaction(self, inp: TransactionInput) -> dict[str, Any]:
+        async def run(call: Call) -> Any:
+            return await self.book(call, inp)
+
+        return await self._guarded(run)
+
+    async def add_transactions(
+        self, portfolio_id: int, items: list[TransactionInput | str]
+    ) -> dict[str, Any]:
+        """Book many transactions in order (plan 6.2); each item stands
+        alone, so one that fails leaves the others booked. ``items`` holds a
+        validated input or the reason an item is invalid."""
+
+        async def run(call: Call) -> Any:
+            self._writable(portfolio_id)
+            results: list[dict[str, Any]] = []
+            for index, item in enumerate(items):
+                entry: dict[str, Any] = {"index": index}
+                if isinstance(item, str):
+                    entry.update(status="failed", error=item)
+                    results.append(entry)
+                    continue
+                item_call = Call()
+                try:
+                    out = await self.book(item_call, item)
+                except (PortfolioError, StoreError, fifo.FifoError, ValueError) as exc:
+                    entry.update(status="failed", error=str(exc))
+                    results.append(entry)
+                    continue
+                for w in item_call.warnings:
+                    call.warn(w.code, f"Item {index}: {w.message}", w.provider)
+                for notice in item_call.notices:
+                    if notice not in call.notices:
+                        call.notices.append(notice)
+                for name in item_call.services:
+                    if name not in call.services:
+                        call.services.append(name)
+                if "existing" in out:
+                    entry.update(status="duplicate", existing=out["existing"], changes=[])
+                else:
+                    kinds = {c["action"] for c in out["changes"] if c["entity"] == "transaction"}
+                    entry["status"] = "replaced_provisional" if "replaced" in kinds else "booked"
+                    entry["changes"] = out["changes"]
+                results.append(entry)
+            counts: dict[str, int] = {}
+            for r in results:
+                counts[r["status"]] = counts.get(r["status"], 0) + 1
+            return {
+                "results": results,
+                "counts": counts,
+                "open_provisional": [
+                    self.tx_out(t) for t in self.store.provisional_transactions(portfolio_id)
+                ],
+            }
+
+        return await self._guarded(run)
+
+    async def book(self, call: Call, inp: TransactionInput) -> dict[str, Any]:
+        """Book one transaction (plan 6.2). The CSV import uses this too."""
+        store = self.store
+        self._writable(inp.portfolio_id)
+        if inp.external_ref:
+            existing = store.transaction_by_ref(inp.portfolio_id, inp.external_ref)
+            if existing is not None:
+                call.warn(
+                    "duplicate",
+                    f"A transaction with the external reference {inp.external_ref!r} exists "
+                    f"already in this portfolio (ID {existing['id']}); nothing was booked.",
+                )
+                return {"changes": [], "existing": self.tx_out(existing)}
+        changes: list[dict[str, Any]] = []
+        resolved = await self.resolve(call, inp.instrument)
+        if inp.external_ref and store.transaction_by_ref(inp.portfolio_id, inp.external_ref):
+            # Booked by another call while the instrument was being resolved.
+            return await self.book(call, inp)
+        with store.transaction():
+            inst, added = self.materialize(resolved)
+            if added:
+                changes.append(added)
+            currency, unit = money_unit(inp.currency) if inp.currency else (None, None)
+            fields = {
+                "portfolio_id": inp.portfolio_id,
+                "instrument_id": inst["id"],
+                "type": inp.type,
+                "date": inp.date.isoformat(),
+                "quantity": inp.quantity,
+                "price": inp.price,
+                "currency": currency,
+                "unit": unit,
+                "fees": inp.fees,
+                "taxes": inp.taxes,
+                "note": inp.note,
+                "external_ref": inp.external_ref,
+                "provisional": int(inp.provisional),
+            }
+            target = self._replacement(call, inp, inst["id"])
+            if target is not None:
+                before = self.tx_out(target)
+                after = store.update_transaction(int(target["id"]), fields)
+                changes.append(
+                    {
+                        "action": "replaced",
+                        "entity": "transaction",
+                        "id": target["id"],
+                        "how": "explicit" if inp.replaces else "automatic",
+                        "before": before,
+                        "after": self.tx_out(after),
+                    }
+                )
+            else:
+                row = store.add_transaction(fields)
+                changes.append(
+                    {
+                        "action": "added",
+                        "entity": "transaction",
+                        "id": row["id"],
+                        "after": self.tx_out(row),
+                    }
+                )
+            self._check_portfolio(inp.portfolio_id)
+        out: dict[str, Any] = {"changes": changes}
+        replaced = target is not None
+        if inp.external_ref and not inp.provisional and not replaced:
+            out["open_provisional"] = [
+                self.tx_out(t) for t in store.provisional_transactions(inp.portfolio_id)
+            ]
+        return out
+
+    def _replacement(
+        self, call: Call, inp: TransactionInput, instrument_id: int
+    ) -> dict[str, Any] | None:
+        store = self.store
+        if inp.replaces is not None:
+            target = self._tx(inp.replaces)
+            if int(target["portfolio_id"]) != inp.portfolio_id:
+                raise PortfolioError(
+                    f"Transaction {inp.replaces} belongs to portfolio {target['portfolio_id']}, "
+                    f"not {inp.portfolio_id}."
+                )
+            if not target["provisional"]:
+                raise PortfolioError(
+                    f"Transaction {inp.replaces} is not provisional; only a provisional "
+                    "transaction can be replaced. Change it with portfolio_edit_transaction."
+                )
+            return target
+        if not inp.external_ref or inp.provisional:
+            return None
+        window = timedelta(days=self.settings.provisional_match_days)
+        candidates = [
+            t
+            for t in store.provisional_transactions(inp.portfolio_id)
+            if int(t["instrument_id"]) == instrument_id
+            and t["type"] == inp.type
+            and t["quantity"] is not None
+            and fifo._eq(float(t["quantity"]), inp.quantity)
+            and abs(date.fromisoformat(t["date"]) - inp.date) <= window
+        ]
+        if len(candidates) == 1:
+            return candidates[0]
+        if len(candidates) > 1:
+            call.warn(
+                "provisional_ambiguous",
+                f"{len(candidates)} provisional transactions match this booking ("
+                + ", ".join(str(t["id"]) for t in candidates)
+                + "); none was replaced. Name the one to replace with replaces, or delete it.",
+            )
+        return None
+
+    async def edit_transaction(self, tx_id: int, changes: dict[str, Any]) -> dict[str, Any]:
+        async def run(call: Call) -> Any:
+            store = self.store
+            row = self._tx(tx_id)
+            self._writable(int(row["portfolio_id"]))
+            fields: dict[str, Any] = {}
+            given = {k: v for k, v in changes.items() if v is not None}
+            if "type" in given:
+                if row["type"] in ("split", "corporate_action") or given["type"] in (
+                    "split",
+                    "corporate_action",
+                ):
+                    raise PortfolioError(
+                        "The type of a split or corporate action cannot be changed; delete it "
+                        "and record it again."
+                    )
+                fields["type"] = given["type"]
+            for name in ("quantity", "price", "fees", "taxes", "ratio_from", "ratio_to"):
+                if name in given:
+                    value = float(given[name])
+                    if value < 0 or (name in ("quantity", "ratio_from", "ratio_to") and value == 0):
+                        raise PortfolioError(f"{name} must be positive.")
+                    fields[name] = value
+            if "date" in given:
+                fields["date"] = date.fromisoformat(str(given["date"])).isoformat()
+            if "currency" in given:
+                fields["currency"], fields["unit"] = money_unit(str(given["currency"]))
+            for name in ("note", "external_ref"):
+                if name in given:
+                    fields[name] = str(given[name]).strip() or None
+            if "provisional" in given:
+                fields["provisional"] = int(bool(given["provisional"]))
+            merged = {**row, **fields}
+            if merged["type"] in ("split", "corporate_action"):
+                bad = {"quantity", "price", "currency", "fees", "taxes"} & set(fields)
+                if bad:
+                    raise PortfolioError(
+                        f"A {merged['type']} has no {', '.join(sorted(bad))}; change its ratio, "
+                        "date or note."
+                    )
+            else:
+                if {"ratio_from", "ratio_to"} & set(fields):
+                    raise PortfolioError("Only a split or corporate action has a ratio.")
+                try:
+                    check_booking(merged["type"], merged["price"], merged["currency"])
+                except ValueError as exc:
+                    raise PortfolioError(str(exc)) from exc
+            ref = fields.get("external_ref")
+            if ref and ref != row["external_ref"]:
+                other = store.transaction_by_ref(int(row["portfolio_id"]), ref)
+                if other is not None:
+                    raise PortfolioError(
+                        f"Transaction {other['id']} has the external reference {ref!r} already."
+                    )
+            before = self.tx_out(row)
+            with store.transaction():
+                after_row = store.update_transaction(tx_id, fields)
+                self._check_portfolio(int(row["portfolio_id"]))
+            after = self.tx_out(after_row)
+            if after == before:
+                return {"changes": []}
+            return {
+                "changes": [
+                    {
+                        "action": "edited",
+                        "entity": "transaction",
+                        "id": tx_id,
+                        "before": before,
+                        "after": after,
+                    }
+                ]
+            }
+
+        return await self._guarded(run)
+
+    async def delete_transaction(self, tx_id: int) -> dict[str, Any]:
+        async def run(call: Call) -> Any:
+            row = self._tx(tx_id)
+            self._writable(int(row["portfolio_id"]))
+            before = self.tx_out(row)
+            with self.store.transaction():
+                self.store.delete_transaction(tx_id)
+                self._check_portfolio(int(row["portfolio_id"]))
+            return {
+                "changes": [
+                    {"action": "deleted", "entity": "transaction", "id": tx_id, "before": before}
+                ]
+            }
+
+        return await self._guarded(run)
+
+    async def corporate_action(
+        self,
+        portfolio_id: int,
+        instrument: InstrumentInput,
+        on: date,
+        ratio_from: float,
+        ratio_to: float,
+        new_instrument: InstrumentInput | None = None,
+        note: str | None = None,
+        external_ref: str | None = None,
+    ) -> dict[str, Any]:
+        async def run(call: Call) -> Any:
+            store = self.store
+            self._writable(portfolio_id)
+            if ratio_from <= 0 or ratio_to <= 0:
+                raise PortfolioError("Both sides of the ratio must be positive.")
+            if external_ref:
+                existing = store.transaction_by_ref(portfolio_id, external_ref)
+                if existing is not None:
+                    call.warn(
+                        "duplicate",
+                        f"A transaction with the external reference {external_ref!r} exists "
+                        f"already in this portfolio (ID {existing['id']}); nothing was booked.",
+                    )
+                    return {"changes": [], "existing": self.tx_out(existing)}
+            changes: list[dict[str, Any]] = []
+            old = await self.find(call, instrument)
+            resolved_new = await self.resolve(call, new_instrument) if new_instrument else None
+            with store.transaction():
+                new_id = None
+                if resolved_new is not None:
+                    new, added_new = self.materialize(resolved_new)
+                    if added_new:
+                        changes.append(added_new)
+                    if new["id"] != old["id"]:
+                        if new["kind"] != old["kind"]:
+                            raise PortfolioError("A security and a coin cannot be linked.")
+                        if int(new["id"]) in self.lineage(int(old["id"])):
+                            raise PortfolioError(
+                                f"{instrument_label(new)} is a predecessor of "
+                                f"{instrument_label(old)}; the link would be circular."
+                            )
+                        new_id = new["id"]
+                row = store.add_transaction(
+                    {
+                        "portfolio_id": portfolio_id,
+                        "instrument_id": old["id"],
+                        "type": "corporate_action" if new_id else "split",
+                        "date": on.isoformat(),
+                        "note": (note or "").strip() or None,
+                        "external_ref": external_ref,
+                        "new_instrument_id": new_id,
+                        "ratio_from": ratio_from,
+                        "ratio_to": ratio_to,
+                    }
+                )
+                self._check_portfolio(portfolio_id)
+            changes.append(
+                {
+                    "action": "added",
+                    "entity": "transaction",
+                    "id": row["id"],
+                    "after": self.tx_out(row),
+                }
+            )
+            book = fifo.replay(store.transactions_of(portfolio_id))
+            moved = [
+                lot.as_dict()
+                for lot in book.open_lots
+                if lot.instrument_id == (new_id or old["id"])
+            ]
+            return {"changes": changes, "open_lots_after": moved}
+
+        return await self._guarded(run)
+
+    async def transactions(
+        self,
+        portfolio_id: int | None = None,
+        instrument: InstrumentInput | None = None,
+        type: str | None = None,
+        provisional: bool | None = None,
+        start: date | None = None,
+        end: date | None = None,
+    ) -> dict[str, Any]:
+        async def run(call: Call) -> Any:
+            store = self.store
+            if portfolio_id is not None:
+                self._portfolio(portfolio_id)
+                rows = store.transactions_of(portfolio_id)
+            else:
+                rows = store.all_transactions()
+            if instrument is not None:
+                inst = await self.find(call, instrument)
+                ids = set(self.lineage(int(inst["id"])))
+                rows = [
+                    r
+                    for r in rows
+                    if int(r["instrument_id"]) in ids
+                    or (r["new_instrument_id"] is not None and int(r["new_instrument_id"]) in ids)
+                ]
+            if type is not None:
+                rows = [r for r in rows if r["type"] == type]
+            if provisional is not None:
+                rows = [r for r in rows if bool(r["provisional"]) == provisional]
+            if start is not None:
+                rows = [r for r in rows if r["date"] >= start.isoformat()]
+            if end is not None:
+                rows = [r for r in rows if r["date"] <= end.isoformat()]
+            return {"transactions": [self.tx_out(r) for r in rows]}
+
+        return await self._guarded(run)
+
+    # -------------------------------------------------- supplied prices
+
+    async def supply_price(self, inp: SuppliedPriceInput) -> dict[str, Any]:
+        async def run(call: Call) -> Any:
+            store = self.store
+            currency, unit = money_unit(inp.currency)
+            stamp = inp.time if inp.time.tzinfo else inp.time.replace(tzinfo=UTC)
+            stamp = stamp.astimezone(UTC).replace(microsecond=0)
+            if stamp > datetime.now(UTC) + timedelta(minutes=5):
+                raise PortfolioError("The price's time lies in the future.")
+            changes: list[dict[str, Any]] = []
+            resolved = await self.resolve(call, inp.instrument)
+            with store.transaction():
+                inst, added = self.materialize(resolved)
+                if added:
+                    changes.append(added)
+                before = store.supplied_price(int(inst["id"]))
+                if before is not None and before["price_time"] > stamp.isoformat():
+                    raise PortfolioError(
+                        f"A newer supplied price of {instrument_label(inst)} is stored already "
+                        f"({before['price']} {before['unit']} from {before['source']}, "
+                        f"{before['price_time']}); the older one was not stored."
+                    )
+                after = store.put_supplied_price(
+                    int(inst["id"]),
+                    inp.price,
+                    currency,
+                    unit,
+                    inp.source.strip(),
+                    stamp.isoformat(),
+                )
+            changes.append(
+                {
+                    "action": "edited" if before else "added",
+                    "entity": "supplied_price",
+                    "instrument": {"id": inst["id"], "label": instrument_label(inst)},
+                    "before": _supplied_out(before),
+                    "after": _supplied_out(after),
+                }
+            )
+            if any(
+                a.serves("crypto_quote" if inst["kind"] == "crypto" else "quote")
+                for a in self.router.active
+            ):
+                call.warn(
+                    "precedence",
+                    "A price from an active service always wins; this supplied price counts "
+                    "only while no active service has a price for the instrument.",
+                )
+            return {"changes": changes}
+
+        return await self._guarded(run)
+
+    # ------------------------------------------------------- valuation
+
+    async def _rate(self, call: Call, from_c: str, to_c: str, on: date | None) -> float | None:
+        if from_c == to_c:
+            return 1.0
+        key = (from_c, to_c, on)
+        if key in call.rates:
+            return call.rates[key]
+        env = await self.router.run(
+            "fx_convert",
+            FxRequest(amount=1.0, from_currency=from_c, to_currency=to_c, on_date=on),
+            what=f"conversion {from_c} → {to_c}",
+        )
+        call.took(env)
+        rate = float(env.data["rate"]) if env.data else None
+        call.rates[key] = rate
+        return rate
+
+    async def _price(self, call: Call, inst: dict[str, Any], currency: str) -> Priced | None:
+        """The current price: from the first active service that has one, else
+        the supplied price (plan 6.4 precedence)."""
+        key = (int(inst["id"]), currency)
+        if key in call.prices:
+            return call.prices[key]
+        priced: Priced | None = None
+        if inst["kind"] == "crypto":
+            env = await self.router.run(
+                "crypto_quote",
+                CryptoQuoteRequest(coin=inst["coin"], vs_currency=currency),
+                what=f"quote for {inst['coin']} in {currency}",
+            )
+            call.took(env)
+            if env.data:
+                priced = Priced(
+                    value=float(env.data["price"]),
+                    currency=currency,
+                    unit=currency,
+                    provider=str(env.provider),
+                    origin="service",
+                    storable=_storable(env),
+                    time=_dt(env.data.get("time")),
+                )
+        else:
+            env = await self.router.run(
+                "quote",
+                QuoteRequest(
+                    instrument=InstrumentRef(
+                        isin=inst.get("isin"),
+                        symbol=inst.get("symbol"),
+                        exchange=inst.get("exchange"),
+                    )
+                ),
+                what=f"quote for {instrument_label(inst)}",
+            )
+            call.took(env)
+            if env.data:
+                price = env.data["price"]
+                priced = Priced(
+                    value=float(price["value"]),
+                    currency=price["currency"],
+                    unit=price["unit"],
+                    provider=str(env.provider),
+                    origin="service",
+                    storable=_storable(env),
+                    time=_dt(env.data.get("time")),
+                    previous_close=env.data.get("previous_close"),
+                )
+        if priced is None:
+            priced = self._supplied(inst)
+        call.prices[key] = priced
+        return priced
+
+    def _supplied(self, inst: dict[str, Any]) -> Priced | None:
+        row = self.store.supplied_price(int(inst["id"]))
+        if row is None:
+            return None
+        stamp = datetime.fromisoformat(row["price_time"])
+        today = self.today()
+        max_age = self.settings.supplied_price_max_age
+        return Priced(
+            value=float(row["price"]),
+            currency=row["currency"],
+            unit=row["unit"],
+            provider="supplied",
+            origin="supplied",
+            storable=True,
+            time=stamp,
+            supplied_source=row["source"],
+            age_trading_days=trading_days_between(stamp.date(), today),
+            stale=is_stale(stamp.date(), today, max_age),
+        )
+
+    def _check(self, call: Call, inst: dict[str, Any], priced: Priced) -> Check:
+        """Plausibility (section 7); keeps the last valuation price when the
+        valuation counts and its service allows storing."""
+        key = (int(inst["id"]), f"{priced.provider}|{priced.currency}|{priced.value!r}")
+        if key in call.checks:
+            return call.checks[key]
+        store = self.store
+        inst_id = int(inst["id"])
+        ref = choose_reference(
+            instrument_id=inst_id,
+            currency=priced.currency,
+            provider=priced.provider,
+            storable=priced.storable,
+            previous_close=priced.previous_close,
+            previous_close_unit=priced.unit,
+            quote_day=priced.time.date() if priced.time else None,
+            stored=store.valuation_price(inst_id),
+            last_transaction=store.last_priced_transaction(inst_id),
+            reset=self._reset(inst_id),
+        )
+        confirmed = {c["reference_hash"] for c in store.confirmations(inst_id)}
+        result = check(
+            priced.major,
+            ref,
+            self.settings.jump_threshold(str(inst.get("type") or "other")),
+            confirmed,
+        )
+        if result.counts and priced.storable:
+            try:
+                store.save_valuation_price(
+                    inst_id,
+                    priced.value,
+                    priced.currency,
+                    priced.unit,
+                    priced.provider,
+                    priced.time.isoformat() if priced.time else None,
+                    storable=priced.storable,
+                )
+            except NotStorable:  # pragma: no cover - guarded by the condition above
+                pass
+        call.checks[key] = result
+        return result
+
+    async def _cointracking(self, call: Call) -> Envelope:
+        if call.cointracking is None:
+            env = await self.router.run(
+                "crypto_portfolio",
+                CryptoPortfolioRequest(view="balances"),
+                what="linked CoinTracking portfolio",
+            )
+            call.took(env)
+            call.cointracking = env
+        return call.cointracking
+
+    async def _positions(
+        self, call: Call, portfolio: dict[str, Any]
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        base = portfolio["base_currency"]
+        if portfolio["kind"] == "cointracking":
+            return await self._linked_positions(call, portfolio)
+        book = fifo.replay(self.store.transactions_of(int(portfolio["id"])))
+        positions = []
+        for inst_id, lots in book.positions().items():
+            inst = self._instrument(inst_id)
+            qty = sum(lot.quantity for lot in lots)
+            flags: list[str] = []
+            if any(lot.provisional for lot in lots):
+                flags.append("provisional")
+            cost = await self._cost(call, lots, base)
+            if cost is None:
+                flags.append("unknown_cost")
+            priced = await self._price(call, inst, base)
+            out: dict[str, Any] = {
+                "instrument": instrument_out(inst),
+                "quantity": qty,
+                "open_lots": [lot.as_dict() for lot in lots],
+                "cost": _round(cost),
+                "cost_per_unit": _round(cost / qty) if cost is not None and qty else None,
+            }
+            await self._value(call, inst, priced, qty, cost, base, out, flags)
+            out["flags"] = flags
+            positions.append(out)
+        return positions, None
+
+    async def _cost(self, call: Call, lots: list[fifo.Lot], base: str) -> float | None:
+        total = 0.0
+        for lot in lots:
+            if lot.cost is None or lot.currency is None:
+                return None
+            rate = await self._rate(call, lot.currency, base, lot.opened)
+            if rate is None:
+                return None
+            total += lot.cost * rate
+        return total
+
+    async def _value(
+        self,
+        call: Call,
+        inst: dict[str, Any],
+        priced: Priced | None,
+        qty: float,
+        cost: float | None,
+        base: str,
+        out: dict[str, Any],
+        flags: list[str],
+    ) -> None:
+        out["price"] = priced.as_dict() if priced else None
+        out["value"] = out["gain"] = out["gain_pct"] = None
+        if priced is None:
+            flags.append("unpriced")
+            out["plausibility"] = {"status": "not_checked"}
+            return
+        if priced.stale:
+            flags.append("stale")
+        result = self._check(call, inst, priced)
+        out["plausibility"] = result.as_dict()
+        if result.status == "flagged":
+            flags.append("implausible")
+        elif result.status == "not_checked":
+            flags.append("not_checked")
+        elif result.status == "confirmed":
+            flags.append("confirmed_jump")
+        rate = await self._rate(call, priced.currency, base, None)
+        out["exchange_rate"] = {"from": priced.currency, "to": base, "rate": rate}
+        if rate is None:
+            flags.append("no_exchange_rate")
+            return
+        value = qty * priced.major * rate
+        out["value"] = _round(value)
+        if cost is not None:
+            out["gain"] = _round(value - cost)
+            out["gain_pct"] = _round((value - cost) / cost * 100, 2) if cost else None
+
+    async def _linked_positions(
+        self, call: Call, portfolio: dict[str, Any]
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        env = await self._cointracking(call)
+        if env.data is None:
+            return [], env.error or "CoinTracking could not be read."
+        base = portfolio["base_currency"]
+        positions = []
+        for holding in env.data.get("holdings", []):
+            amount = float(holding["amount"])
+            if amount <= 0:
+                continue
+            coin = str(holding["coin"]).upper()
+            inst = self.store.find_instrument(coin=coin)
+            flags = ["unknown_cost"]
+            price = (holding.get("extras") or {}).get("cointracking_price")
+            currency = holding.get("value_currency")
+            if price is None and holding.get("value") is not None and amount:
+                price = float(holding["value"]) / amount
+            out: dict[str, Any] = {
+                "instrument": instrument_out(inst)
+                if inst
+                else {"kind": "crypto", "coin": coin, "label": coin},
+                "quantity": amount,
+                "open_lots": [],
+                "cost": None,
+                "cost_per_unit": None,
+                "cost_note": "CoinTracking computes cost and gains itself; see crypto_portfolio "
+                "with the view gains.",
+            }
+            priced = None
+            if price is not None and currency:
+                priced = Priced(
+                    value=float(price),
+                    currency=str(currency),
+                    unit=str(currency),
+                    provider="cointracking",
+                    origin="cointracking",
+                    # The owner's own data, but a market price CoinTracking
+                    # computed: not kept as a last valuation price.
+                    storable=False,
+                )
+            if inst is None:
+                out["price"] = priced.as_dict() if priced else None
+                out["plausibility"] = {"status": "not_checked"}
+                out["value"] = out["gain"] = out["gain_pct"] = None
+                if priced is None:
+                    flags.append("unpriced")
+                else:
+                    flags.append("not_checked")
+                    rate = await self._rate(call, priced.currency, base, None)
+                    out["exchange_rate"] = {"from": priced.currency, "to": base, "rate": rate}
+                    if rate is None:
+                        flags.append("no_exchange_rate")
+                    else:
+                        out["value"] = _round(amount * priced.major * rate)
+            else:
+                await self._value(call, inst, priced, amount, None, base, out, flags)
+            out["flags"] = flags
+            positions.append(out)
+        return positions, None
+
+    async def portfolio_list(
+        self, portfolio_id: int | None = None, total_currency: str | None = None
+    ) -> dict[str, Any]:
+        async def run(call: Call) -> Any:
+            return await self.overview(call, portfolio_id, total_currency)
+
+        return await self._guarded(run)
+
+    async def overview(
+        self, call: Call, portfolio_id: int | None = None, total_currency: str | None = None
+    ) -> dict[str, Any]:
+        """Positions and totals of one or all portfolios (plan 6.3, section 7).
+        The dashboard view uses this too."""
+        store = self.store
+        rows = [self._portfolio(portfolio_id)] if portfolio_id else store.portfolios()
+        results = []
+        for row in rows:
+            positions, error = await self._positions(call, row)
+            results.append(
+                {"portfolio": portfolio_out(row), "positions": positions, "error": error}
+            )
+        await self._double_counts(call, results, portfolio_id is None)
+        for res in results:
+            res["totals"] = _totals(
+                res["positions"], res["portfolio"]["base_currency"], res["error"]
+            )
+            _shares(res["positions"], res["totals"]["value"])
+        out: dict[str, Any] = {"portfolios": results}
+        if portfolio_id is None and results:
+            out["total"] = await self._overall(call, results, total_currency)
+        return out
+
+    async def _double_counts(
+        self, call: Call, results: list[dict[str, Any]], all_listed: bool
+    ) -> None:
+        """A coin in the linked CoinTracking portfolio and in a portfolio of
+        transactions is possibly counted twice (6.1)."""
+        linked = self.store.cointracking_portfolio()
+        if linked is None:
+            return
+        linked_res = next((r for r in results if r["portfolio"]["id"] == linked["id"]), None)
+        if linked_res is not None:
+            linked_positions = linked_res["positions"]
+        else:
+            holds_crypto = any(
+                p["instrument"].get("kind") == "crypto" for r in results for p in r["positions"]
+            )
+            if not holds_crypto:
+                return
+            linked_positions, _ = await self._linked_positions(call, linked)
+        linked_coins = {p["instrument"].get("coin") for p in linked_positions}
+        own_coins = {
+            p["instrument"].get("coin")
+            for r in results
+            if r["portfolio"]["kind"] == "transactions"
+            for p in r["positions"]
+            if p["instrument"].get("kind") == "crypto"
+        }
+        if not all_listed:
+            # Coins held in other transaction portfolios count too.
+            for row in self.store.portfolios():
+                if row["kind"] != "transactions":
+                    continue
+                for lot in fifo.replay(self.store.transactions_of(int(row["id"]))).open_lots:
+                    inst = self.store.instrument(lot.instrument_id)
+                    if inst and inst["kind"] == "crypto":
+                        own_coins.add(inst["coin"])
+        both = linked_coins & own_coins
+        if not both:
+            return
+        for r in results:
+            for p in r["positions"]:
+                if p["instrument"].get("coin") in both and "double_counted" not in p["flags"]:
+                    p["flags"].append("double_counted")
+        call.warn(
+            "double_counted",
+            "Held both in the linked CoinTracking portfolio and in a portfolio of transactions, "
+            "so possibly counted twice: " + ", ".join(sorted(str(c) for c in both)) + ". Keep "
+            "each coin in one of them.",
+        )
+
+    async def _overall(
+        self, call: Call, results: list[dict[str, Any]], total_currency: str | None
+    ) -> dict[str, Any]:
+        bases = {r["portfolio"]["base_currency"] for r in results}
+        currency = (
+            check_currency(total_currency)
+            if total_currency
+            else (bases.pop() if len(bases) == 1 else "EUR")
+        )
+        value = cost = gain = 0.0
+        incomplete: list[dict[str, Any]] = []
+        for r in results:
+            t = r["totals"]
+            rate = await self._rate(call, t["currency"], currency, None)
+            if rate is None:
+                incomplete.append(
+                    {"portfolio": r["portfolio"]["name"], "reason": "no_exchange_rate"}
+                )
+                continue
+            value += (t["value"] or 0.0) * rate
+            cost += (t["cost"] or 0.0) * rate
+            gain += (t["gain"] or 0.0) * rate
+            for item in t["incomplete"]:
+                incomplete.append({"portfolio": r["portfolio"]["name"], **item})
+            for p in r["positions"]:
+                if "double_counted" in p["flags"]:
+                    incomplete.append(
+                        {
+                            "portfolio": r["portfolio"]["name"],
+                            "position": p["instrument"].get("label"),
+                            "reason": "double_counted",
+                        }
+                    )
+        out = {
+            "currency": currency,
+            "value": _round(value, 2),
+            "cost": _round(cost, 2),
+            "gain": _round(gain, 2),
+            "gain_pct": _round(gain / cost * 100, 2) if cost else None,
+            "complete": not incomplete,
+            "incomplete": incomplete,
+        }
+        if len({r["portfolio"]["base_currency"] for r in results} | {currency}) > 1:
+            out["note"] = (
+                "Portfolio totals in other currencies are converted at today's ECB reference rate."
+            )
+        return out
+
+    # ---------------------------------------------------- confirm price
+
+    async def confirm_price(
+        self, instrument: InstrumentInput, reason: str, portfolio_id: int | None = None
+    ) -> dict[str, Any]:
+        async def run(call: Call) -> Any:
+            reason_text = reason.strip()
+            if not reason_text:
+                raise PortfolioError("Give the reason why the jump is real.")
+            inst = await self.find(call, instrument)
+            currency = self._valuation_currency(inst, portfolio_id)
+            priced = await self._price(call, inst, currency)
+            if priced is None:
+                raise PortfolioError(
+                    f"{instrument_label(inst)} has no current price, so there is no jump "
+                    "to confirm."
+                )
+            result = self._check(call, inst, priced)
+            if result.status != "flagged" or result.reference is None:
+                call.warn(
+                    "unchanged",
+                    f"The price of {instrument_label(inst)} is not flagged "
+                    f"({result.status}); nothing to confirm.",
+                )
+                return {"changes": [], "plausibility": result.as_dict()}
+            with self.store.transaction():
+                row = self.store.add_confirmation(
+                    int(inst["id"]), result.reference.kind, result.reference.key, reason_text
+                )
+            call.checks.clear()
+            return {
+                "changes": [
+                    {
+                        "action": "added",
+                        "entity": "price_confirmation",
+                        "id": row["id"],
+                        "instrument": {"id": inst["id"], "label": instrument_label(inst)},
+                        "after": {
+                            "reference": result.as_dict()["reference"],
+                            "price": priced.as_dict(),
+                            "change_pct": round(result.change_pct or 0.0, 2),
+                            "reason": reason_text,
+                            "expires": "with the next reference value",
+                        },
+                    }
+                ]
+            }
+
+        return await self._guarded(run)
+
+    def _valuation_currency(self, inst: dict[str, Any], portfolio_id: int | None) -> str:
+        if portfolio_id is not None:
+            return str(self._portfolio(portfolio_id)["base_currency"])
+        for row in self.store.portfolios():
+            if row["kind"] != "transactions":
+                continue
+            book = fifo.replay(self.store.transactions_of(int(row["id"])))
+            if any(lot.instrument_id == inst["id"] for lot in book.open_lots):
+                return str(row["base_currency"])
+        return "EUR"
+
+    # ----------------------------------------------------------- closed
+
+    async def closed(
+        self, portfolio_id: int | None = None, instrument: InstrumentInput | None = None
+    ) -> dict[str, Any]:
+        async def run(call: Call) -> Any:
+            store = self.store
+            rows = [self._portfolio(portfolio_id)] if portfolio_id else store.portfolios()
+            ids: set[int] | None = None
+            if instrument is not None:
+                inst = await self.find(call, instrument)
+                ids = set(self.lineage(int(inst["id"])))
+            out = []
+            for row in rows:
+                if row["kind"] != "transactions":
+                    continue
+                base = row["base_currency"]
+                book = fifo.replay(store.transactions_of(int(row["id"])))
+                lots = []
+                realised = 0.0
+                incomplete: list[dict[str, Any]] = []
+                for c in book.closed_lots:
+                    if ids is not None and c.instrument_id not in ids:
+                        continue
+                    item = await self._closed_lot(call, c, base)
+                    lots.append(item)
+                    if c.kind != "sell":
+                        continue
+                    if item["result"] is None:
+                        incomplete.append(
+                            {
+                                "position": item["instrument"]["label"],
+                                "lot_id": c.lot_id,
+                                "reason": "unknown_cost" if c.cost is None else "no_exchange_rate",
+                            }
+                        )
+                    else:
+                        realised += item["result"]
+                out.append(
+                    {
+                        "portfolio": portfolio_out(row),
+                        "closed_lots": lots,
+                        "totals": {
+                            "currency": base,
+                            "realised_result": _round(realised, 2),
+                            "complete": not incomplete,
+                            "incomplete": incomplete,
+                        },
+                    }
+                )
+            return {"portfolios": out}
+
+        return await self._guarded(run)
+
+    async def _closed_lot(self, call: Call, c: fifo.ClosedLot, base: str) -> dict[str, Any]:
+        inst = self.store.instrument(c.instrument_id)
+        cost_rate = (
+            await self._rate(call, c.cost_currency, base, c.opened) if c.cost_currency else None
+        )
+        sale_rate = await self._rate(call, c.currency, base, c.closed) if c.currency else None
+        cost = c.cost * cost_rate if c.cost is not None and cost_rate is not None else None
+        proceeds = (
+            c.proceeds * sale_rate if c.proceeds is not None and sale_rate is not None else None
+        )
+        fees = c.fees * sale_rate if sale_rate is not None else (0.0 if not c.fees else None)
+        result = None
+        if c.kind == "sell" and cost is not None and proceeds is not None and fees is not None:
+            result = proceeds - fees - cost
+        return {
+            "instrument": {"id": c.instrument_id, "label": instrument_label(inst)},
+            "lot_id": c.lot_id,
+            "kind": c.kind,
+            "opened": c.opened.isoformat(),
+            "closed": c.closed.isoformat(),
+            "holding_days": c.holding_days,
+            "quantity": c.quantity,
+            "cost": _round(cost),
+            "proceeds": _round(proceeds),
+            "fees": _round(fees),
+            "taxes": _round(c.taxes * sale_rate) if sale_rate is not None else None,
+            "result": _round(result),
+            "currency": base,
+            "closing_transaction_id": c.closing_transaction_id,
+            "provisional": c.provisional,
+            "booked_in": {
+                "cost_currency": c.cost_currency,
+                "cost": _round(c.cost),
+                "sale_currency": c.currency,
+                "proceeds": _round(c.proceeds),
+                "fees": _round(c.fees),
+            },
+        }
+
+    # -------------------------------------------------- holdings history
+
+    async def holdings_history(
+        self,
+        portfolio_id: int,
+        instrument: InstrumentInput | None = None,
+        valuation_dates: list[date] | None = None,
+    ) -> dict[str, Any]:
+        async def run(call: Call) -> Any:
+            store = self.store
+            row = self._portfolio(portfolio_id)
+            if row["kind"] != "transactions":
+                raise PortfolioError(
+                    "The linked CoinTracking portfolio has no history in palaia; see "
+                    "crypto_portfolio for CoinTracking's own view."
+                )
+            book = fifo.replay(store.transactions_of(portfolio_id))
+            ids: set[int] | None = None
+            if instrument is not None:
+                inst = await self.find(call, instrument)
+                ids = set(self.lineage(int(inst["id"])))
+            states = [s for s in book.states if ids is None or s.instrument_id in ids]
+            out_states = []
+            for s in states:
+                item = s.as_dict()
+                item["instrument"] = {
+                    "id": s.instrument_id,
+                    "label": instrument_label(store.instrument(s.instrument_id)),
+                }
+                out_states.append(item)
+            out: dict[str, Any] = {"portfolio": portfolio_out(row), "states": out_states}
+            if valuation_dates:
+                if len(valuation_dates) > MAX_VALUATION_DATES:
+                    raise PortfolioError(
+                        f"At most {MAX_VALUATION_DATES} valuation dates per call; each costs "
+                        "service calls."
+                    )
+                out["valuations"] = await self._valuations(
+                    call, book, sorted(set(valuation_dates)), row["base_currency"], ids
+                )
+            return out
+
+        return await self._guarded(run)
+
+    async def _valuations(
+        self,
+        call: Call,
+        book: fifo.Book,
+        days: list[date],
+        base: str,
+        ids: set[int] | None,
+    ) -> list[dict[str, Any]]:
+        """Value the holdings on past days with prices fetched now from the
+        services and not stored (plan 6.3)."""
+        held = {d: book.holdings_on(d) for d in days}
+        wanted = {i for h in held.values() for i in h if ids is None or i in ids}
+        closes: dict[int, tuple[list[dict[str, Any]], str, str] | None] = {}
+        for inst_id in sorted(wanted):
+            inst = self._instrument(inst_id)
+            start, end = days[0] - timedelta(days=10), days[-1]
+            if inst["kind"] == "crypto":
+                env = await self.router.run(
+                    "crypto_history",
+                    CryptoHistoryRequest(coin=inst["coin"], vs_currency=base, start=start, end=end),
+                    what=f"price history for {inst['coin']} in {base}",
+                )
+                call.took(env)
+                closes[inst_id] = (env.data["bars"], base, base) if env.data else None
+            else:
+                env = await self.router.run(
+                    "history",
+                    HistoryRequest(
+                        instrument=InstrumentRef(
+                            isin=inst.get("isin"),
+                            symbol=inst.get("symbol"),
+                            exchange=inst.get("exchange"),
+                        ),
+                        start=start,
+                        end=end,
+                    ),
+                    what=f"price history for {instrument_label(inst)}",
+                )
+                call.took(env)
+                closes[inst_id] = (
+                    (env.data["bars"], env.data["currency"], env.data["unit"]) if env.data else None
+                )
+        out = []
+        for day in days:
+            total = 0.0
+            missing: list[str] = []
+            items = []
+            for inst_id, qty in sorted(held[day].items()):
+                if ids is not None and inst_id not in ids:
+                    continue
+                label = instrument_label(self.store.instrument(inst_id))
+                series = closes.get(inst_id)
+                bar = _close_on(series[0], day) if series else None
+                if series is None or bar is None:
+                    missing.append(label)
+                    items.append({"instrument": label, "quantity": qty, "value": None})
+                    continue
+                rate = await self._rate(call, series[1], base, day)
+                if rate is None:
+                    missing.append(label)
+                    items.append({"instrument": label, "quantity": qty, "value": None})
+                    continue
+                value = qty * to_major(float(bar["close"]), series[2]) * rate
+                total += value
+                items.append(
+                    {
+                        "instrument": label,
+                        "quantity": qty,
+                        "close": bar["close"],
+                        "close_date": str(bar["time"])[:10],
+                        "unit": series[2],
+                        "value": _round(value),
+                    }
+                )
+            out.append(
+                {
+                    "date": day.isoformat(),
+                    "positions": items,
+                    "value": _round(total, 2),
+                    "currency": base,
+                    "complete": not missing,
+                    "incomplete": [{"position": m, "reason": "unpriced"} for m in missing],
+                }
+            )
+        return out
+
+
+# ------------------------------------------------------------ module helpers
+
+
+def _pick(matches: list[dict[str, Any]], inp: InstrumentInput) -> dict[str, Any] | None:
+    if not matches:
+        return None
+    pool = matches
+    if inp.isin:
+        same = [m for m in pool if m.get("isin") == inp.isin]
+        if not same:
+            return None
+        pool = same
+    elif inp.symbol:
+        same = [m for m in pool if str(m.get("symbol", "")).upper() == inp.symbol.upper()]
+        if not same:
+            return None
+        pool = same
+    if inp.exchange:
+        on = [m for m in pool if m.get("exchange") == inp.exchange]
+        if on:
+            return on[0]
+    return pool[0]
+
+
+def _dt(value: Any) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+
+
+def _close_on(bars: list[dict[str, Any]], day: date) -> dict[str, Any] | None:
+    best = None
+    for bar in bars:
+        if str(bar["time"])[:10] <= day.isoformat():
+            best = bar
+    return best
+
+
+def _supplied_out(row: dict[str, Any] | None) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    return {
+        "price": row["price"],
+        "currency": row["currency"],
+        "unit": row["unit"],
+        "source": row["source"],
+        "time": row["price_time"],
+    }
+
+
+def _totals(positions: list[dict[str, Any]], base: str, error: str | None) -> dict[str, Any]:
+    """Portfolio value and gain over the positions that count, marked
+    incomplete with the positions that keep it from being whole (section 7)."""
+    value = cost = 0.0
+    gain_value = 0.0
+    incomplete: list[dict[str, Any]] = []
+    if error:
+        incomplete.append({"position": None, "reason": "source_unavailable", "detail": error})
+    for p in positions:
+        label = p["instrument"].get("label")
+        flags = p["flags"]
+        excluded = None
+        if "unpriced" in flags:
+            excluded = "unpriced"
+        elif "implausible" in flags:
+            excluded = "implausible"
+        elif "no_exchange_rate" in flags:
+            excluded = "no_exchange_rate"
+        if excluded:
+            incomplete.append({"position": label, "reason": excluded, "counted": False})
+            continue
+        p_value = p["value"] or 0.0
+        value += p_value
+        if "stale" in flags:
+            incomplete.append({"position": label, "reason": "stale", "counted": True})
+        if p["cost"] is None:
+            incomplete.append({"position": label, "reason": "unknown_cost", "counted": True})
+        else:
+            cost += p["cost"]
+            gain_value += p_value
+    gain = gain_value - cost
+    return {
+        "currency": base,
+        "value": _round(value, 2),
+        "cost": _round(cost, 2),
+        "gain": _round(gain, 2),
+        "gain_pct": _round(gain / cost * 100, 2) if cost else None,
+        "complete": not incomplete,
+        "incomplete": incomplete,
+    }
+
+
+def _shares(positions: list[dict[str, Any]], total: float | None) -> None:
+    for p in positions:
+        counted = p["value"] is not None and not {"implausible", "unpriced"} & set(p["flags"])
+        p["share_pct"] = _round(p["value"] / total * 100, 2) if counted and total else None

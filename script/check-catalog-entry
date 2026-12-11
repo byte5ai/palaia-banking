@@ -26,7 +26,7 @@ from pathlib import Path
 
 from palaia_finance.adapters import ALL_ADAPTERS
 from palaia_finance.server import PATH, PORT
-from palaia_finance.settings import DEFAULT_SERVICES
+from palaia_finance.settings import PLAIN_SETTINGS
 
 PALAIA_MAIN = (
     "https://raw.githubusercontent.com/byte5ai/palaia/main/"
@@ -60,7 +60,7 @@ def problems_of(entry: dict) -> list[str]:
     properties = (entry.get("config_schema") or {}).get("properties") or {}
     offered = {name.upper(): prop for name, prop in properties.items()}
     secrets = {c.env for cls in ALL_ADAPTERS.values() for c in cls.credentials}
-    read = secrets | {"SERVICES"}
+    read = secrets | set(PLAIN_SETTINGS)
     for env in sorted(set(offered) - read):
         problems.append(f"the setting {env.lower()} is offered, but the add-on never reads {env}")
     for env in sorted(read - set(offered)):
@@ -68,14 +68,18 @@ def problems_of(entry: dict) -> list[str]:
     for env in sorted(secrets & set(offered)):
         if offered[env].get("type") != "secret":
             problems.append(f"{env.lower()} carries a key and must be of type 'secret'")
+    for env, setting in PLAIN_SETTINGS.items():
+        prop = offered.get(env)
+        if prop is None:
+            continue
+        if prop.get("type") != setting.type:
+            problems.append(f"{env.lower()} must be a {setting.type} setting")
+        if prop.get("default") != setting.default:
+            problems.append(
+                f"{env.lower()} defaults to {prop.get('default')!r}, the add-on to "
+                f"{setting.default!r}"
+            )
     services = offered.get("SERVICES", {})
-    if services.get("type") != "string":
-        problems.append("services must be a string setting")
-    if services.get("default") != ", ".join(DEFAULT_SERVICES):
-        problems.append(
-            f"services defaults to {services.get('default')!r}, the add-on to "
-            f"{', '.join(DEFAULT_SERVICES)!r}"
-        )
     for name in ALL_ADAPTERS:
         if name not in str(services.get("description", "")):
             problems.append(f"the services description does not name the service {name}")

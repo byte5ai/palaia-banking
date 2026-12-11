@@ -7,11 +7,13 @@
 #   smoke/smoke-test.sh <image>
 #
 # Checks, in order: healthy with a brand-new volume, /data owned by 1000;
-# MCP tools/list (nine read-only tools), coverage with the default services
-# and one live fx_convert; no request URL in the log (keys travel in some
-# URLs); an unknown service in SERVICES is reported, not fatal; a secret
-# given as env never shows up in the log; `docker stop` takes under 10 s and
-# exits 0. Cleans up after itself.
+# MCP tools/list (read-only market data and portfolio tools, portfolio write
+# tools), coverage with the default services and one live fx_convert; a
+# portfolio booking lands in the database on /data (owned by 1000) and
+# survives a restart; no request URL in the log (keys travel in some URLs);
+# an unknown service in SERVICES is reported, not fatal; a secret given as
+# env never shows up in the log; `docker stop` takes under 10 s and exits 0.
+# Cleans up after itself.
 set -euo pipefail
 
 IMAGE="${1:?usage: smoke-test.sh <image>}"
@@ -66,6 +68,16 @@ echo "/data owner: $owner"
 
 echo "== MCP over streamable HTTP"
 client "$MCP_URL" basic nosuchservice < "$HERE/client.py" || fail "MCP check"
+
+echo "== the portfolio writes to /data under the read-only root filesystem"
+client "$MCP_URL" book < "$HERE/client.py" || fail "portfolio booking"
+db_owner=$(docker exec "$NAME" stat -c '%u:%g' /data/portfolio.sqlite3) \
+  || fail "no database in /data"
+[[ "$db_owner" == 1000:1000 ]] || fail "database owned by $db_owner, expected 1000:1000"
+echo "/data/portfolio.sqlite3 owner: $db_owner"
+docker restart -t 10 "$NAME" >/dev/null
+wait_healthy
+client "$MCP_URL" persisted < "$HERE/client.py" || fail "portfolio after restart"
 
 echo "== the log"
 logs=$(docker logs "$NAME" 2>&1)

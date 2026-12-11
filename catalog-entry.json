@@ -1,7 +1,7 @@
 {
   "id": "palaia.finance",
   "name": "Finance",
-  "one_liner": "Prices, history and indicators for stocks, ETFs, currencies and crypto, from market data services you choose, for all your AI apps.",
+  "one_liner": "Prices, history and indicators for stocks, ETFs, currencies and crypto, from market data services you choose, and your portfolio kept in palaia, for all your AI apps.",
   "kind": "container",
   "source": {
     "type": "image",
@@ -22,6 +22,36 @@
         "default": "frankfurter, openfigi, kraken, coinmarketcap",
         "title": "Market data services",
         "description": "The services the add-on asks, in this order, separated by commas. Without a key: frankfurter (ECB exchange rates), openfigi (find stocks and ETFs by name, ISIN or WKN), kraken (crypto prices and history for coins traded on Kraken), coinmarketcap (prices of nearly every coin; better with a key, entered below). Add only if you want it: coingecko (prices and daily close prices of nearly every coin; without a key only for occasional requests, a free Demo key entered below is recommended). With a key: eodhd (stock and ETF prices and history), massive (US stock and ETF closing prices and history), alphavantage (stock and ETF end-of-day prices and daily history), cointracking (your own CoinTracking portfolio)."
+      },
+      "market_data_tools": {
+        "type": "boolean",
+        "default": true,
+        "title": "Market data tools",
+        "description": "Offer the market data tools (coverage, search_instrument, quote, history, indicators, fx_convert, crypto_quote, crypto_history, crypto_portfolio) to your AI apps. Switch off to keep the tool list short; the portfolio still asks the services for prices."
+      },
+      "portfolio_tools": {
+        "type": "boolean",
+        "default": true,
+        "title": "Portfolio tools",
+        "description": "Offer the portfolio tools (portfolio_*, price_supply) to your AI apps. The portfolio is stored in the add-on's data volume on your palaia host and kept when this is switched off."
+      },
+      "supplied_price_max_age": {
+        "type": "number",
+        "default": 3,
+        "title": "Age of a supplied price before it counts as stale (trading days)",
+        "description": "A price supplied by your AI or your bank, not by a price service, is flagged as stale after this many trading days (Monday to Friday; exchange holidays are not known), and totals that include it are marked incomplete."
+      },
+      "provisional_match_days": {
+        "type": "number",
+        "default": 10,
+        "title": "Days for replacing a provisional transaction",
+        "description": "A booking with an external reference (for example a confirmation ID) replaces the one provisional transaction of the same portfolio with the same instrument, type and quantity dated within this many days of it."
+      },
+      "jump_thresholds": {
+        "type": "string",
+        "default": "50, warrant 150, certificate 150",
+        "title": "Price jump thresholds (percent)",
+        "description": "A valuation price that differs by more than this from its reference value (previous close, last valuation price or last transaction price) is flagged and kept out of totals until confirmed. A bare number applies to every instrument type; '<type> <percent>' sets one type (stock, etf, fund, index, bond, certificate, warrant, crypto, currency, commodity, other)."
       },
       "eodhd_api_key": {
         "type": "secret",
