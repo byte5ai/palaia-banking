@@ -279,11 +279,10 @@ live).
   protects a lost backup, not a compromised server; no tool ever returns a
   stored value. The PIN never appears in logs, tool results or error
   messages (tested). Whoever does not want to store it enters it per fetch
-  and gives up unattended runs. A warning is shown in the setting's help
-  text and on the first bank setup: the PIN is stored on the owner's
-  server, and anyone with access to that server can use it to read the
-  accounts; payments are impossible through the add-on (it has no payment
-  segments) and need a TAN at the bank anyway.
+  and gives up unattended runs. A short, factual note in the setting's
+  help text and on the first bank setup, as other personal banking tools
+  give it: the PIN is stored on the owner's server so that fetches can run
+  unattended; the add-on can only read, never pay.
 - **Approval as a tool flow:** a fetch can return "approval needed in the
   bank's app" and offers a way to continue, plus a signal to the owner (same
   need as byte5ai/palaia-browser#2). Some banks need approval for every login and
