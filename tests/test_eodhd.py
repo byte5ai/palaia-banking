@@ -43,30 +43,93 @@ def test_quote_from_realtime():
     assert q.extras["eodhd_change_pct"] == -0.9901
 
 
-def test_london_prices_are_pence():
-    resolved = {"ticker": "BP.LSE", "code": "LSE", "symbol": "BP"}
-    body = {"code": "BP.LSE", "timestamp": 1796850000, "close": 455.2, "previousClose": 450.0}
+LONDON_BODY = {"code": "EXMP.LSE", "timestamp": 1796850000, "close": 600.0, "previousClose": 590.0}
+
+
+@pytest.mark.parametrize(
+    ("reported", "unit", "major"),
+    [
+        ("GBP", "GBX", 6.0),  # a pound listing EODHD reports as GBP is in pence
+        ("GBX", "GBX", 6.0),
+        ("USD", "USD", 600.0),  # a dollar line in London stays in dollars
+        ("EUR", "EUR", 600.0),
+    ],
+)
+def test_london_unit_follows_the_listing_currency(reported, unit, major):
+    resolved = {
+        "ticker": "EXMP.LSE",
+        "code": "LSE",
+        "symbol": "EXMP",
+        "search_row": {"Currency": reported, "Code": "EXMP", "Exchange": "LSE"},
+    }
+    req = InstrumentRef(symbol="EXMP", exchange="XLON")
     q = (
         _adapter()
-        .quote_transform(
-            {"resolved": resolved, "body": body},
-            QuoteRequest(instrument=InstrumentRef(symbol="BP", exchange="XLON")),
-        )
+        .quote_transform({"resolved": resolved, "body": LONDON_BODY}, QuoteRequest(instrument=req))
         .data
     )
-    assert (q.price.currency, q.price.unit) == ("GBP", "GBX")
-    assert q.price.in_major() == pytest.approx(4.552)
-    # Even if the search reported GBP, the documented LSE rule wins.
-    resolved["search_row"] = {"Currency": "GBP", "Code": "BP", "Exchange": "LSE"}
-    q2 = (
+    currency = "GBP" if unit == "GBX" else unit
+    assert (q.price.currency, q.price.unit) == (currency, unit)
+    assert q.price.in_major() == pytest.approx(major)
+    h = (
         _adapter()
-        .quote_transform(
-            {"resolved": resolved, "body": body},
-            QuoteRequest(instrument=InstrumentRef(symbol="BP", exchange="XLON")),
+        .history_transform(
+            {"resolved": resolved, "body": fixture("eodhd/eod_aapl_d.json")},
+            HistoryRequest(instrument=req),
         )
         .data
     )
-    assert q2.price.unit == "GBX"
+    assert (h.currency, h.unit) == (currency, unit)
+    row = dict(resolved["search_row"], Name="Example", Type="ETF")
+    listing = _adapter().search_instrument_transform([row], SearchRequest(query="EXMP"))
+    found = listing.data.instruments[0]
+    assert (found.currency, found.extras["eodhd_price_unit"]) == (currency, unit)
+
+
+def test_london_without_a_known_currency_is_not_covered():
+    resolved = {"ticker": "EXMP.LSE", "code": "LSE", "symbol": "EXMP"}
+    with pytest.raises(NotCovered, match="currency of the LSE listing unknown"):
+        _adapter().quote_transform(
+            {"resolved": resolved, "body": LONDON_BODY},
+            QuoteRequest(instrument=InstrumentRef(symbol="EXMP", exchange="XLON")),
+        )
+
+
+@pytest.mark.anyio
+@respx.mock
+@pytest.mark.parametrize("ref", [{"symbol": "EXMP", "exchange": "XLON"}, {"symbol": "EXMP.LSE"}])
+async def test_london_symbol_asks_the_search_for_its_currency(ref):
+    search = respx.get(f"{BASE}/search/EXMP").mock(
+        return_value=httpx.Response(
+            200,
+            json=[
+                {"Code": "EXMPX", "Exchange": "LSE", "Currency": "GBX"},
+                {"Code": "EXMP", "Exchange": "LSE", "Currency": "USD", "Name": "Example ETF"},
+            ],
+        )
+    )
+    respx.get(f"{BASE}/real-time/EXMP.LSE").mock(return_value=httpx.Response(200, json=LONDON_BODY))
+    res = await _adapter().run("quote", QuoteRequest(instrument=InstrumentRef(**ref)))
+    assert (res.data.price.currency, res.data.price.unit, res.data.price.value) == (
+        "USD",
+        "USD",
+        600.0,
+    )
+    assert search.calls[0].request.url.params["exchange"] == "LSE"
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_london_symbol_the_search_does_not_know():
+    respx.get(f"{BASE}/search/EXMP").mock(return_value=httpx.Response(200, json=[]))
+    rt = respx.get(f"{BASE}/real-time/EXMP.LSE").mock(
+        return_value=httpx.Response(200, json=LONDON_BODY)
+    )
+    with pytest.raises(NotCovered, match="currency of EXMP.LSE unknown"):
+        await _adapter().run(
+            "quote", QuoteRequest(instrument=InstrumentRef(symbol="EXMP", exchange="XLON"))
+        )
+    assert not rt.called
 
 
 def test_daily_and_weekly_history():

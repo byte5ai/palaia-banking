@@ -77,3 +77,18 @@ def to_minor(currency: str) -> str:
         if minor.currency == currency:
             return minor.code
     raise ValueError(f"no minor unit known for {currency}")
+
+
+def minor_unit_venue(reported: str, minor: str) -> tuple[str, str]:
+    """``(currency, unit)`` of a listing on a venue whose service delivers the
+    venue's home currency in its minor unit (London: pence).
+
+    Only a listing the service reports in that home currency, major or minor
+    ("GBP", "GBX", "GBp"), is in the minor unit. A listing in another
+    currency (a USD or EUR line in London) stays as reported.
+    """
+    currency, unit = resolve_unit(reported)
+    home = MINOR_UNITS[minor]
+    if currency == home.currency:
+        return currency, home.code
+    return currency, unit

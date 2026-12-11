@@ -21,9 +21,11 @@ Errors: Alpha Vantage answers HTTP 200 with a single field instead of data:
 ``Note`` (call frequency). The add-on maps them to its own messages and never
 passes the service's text on.
 
-Units: Alpha Vantage quotes London (``.LON``) listings in pence; its search
-reports their currency as GBX. Prices on LON are therefore GBX whatever the
-search reports.
+Units: Alpha Vantage quotes London (``.LON``) pound listings in pence; its
+search reports their currency as GBX (in one documentation example as GBP).
+London also lists lines in other currencies (USD, EUR). Quote and history
+carry no currency, so a LON symbol costs one ``SYMBOL_SEARCH`` call to learn
+it: GBP or GBX means GBX, any other currency stays as reported.
 """
 
 from __future__ import annotations
@@ -46,7 +48,7 @@ from ..models import (
     SearchRequest,
     SearchResult,
 )
-from ..units import resolve_unit
+from ..units import minor_unit_venue, resolve_unit
 from .base import (
     Adapter,
     AdapterError,
@@ -81,7 +83,8 @@ US_MICS = ("XNAS", "XNYS", "ARCX", "BATS", "XASE")
 
 MIC_TO_SUFFIX: dict[str, str] = {mic: suffix for suffix, (mic, _) in SUFFIXES.items()}
 
-#: Exchanges whose prices Alpha Vantage delivers in a minor unit.
+#: Exchanges whose home-currency listings Alpha Vantage delivers in a minor
+#: unit; listings in other currencies there stay as reported.
 MINOR_UNIT_SUFFIXES = {"LON": "GBX"}
 
 _TYPES: dict[str, InstrumentType] = {
@@ -130,7 +133,8 @@ class AlphaVantage(Adapter):
             "Personal, non-commercial use only: not on behalf of a company, not for "
             "anyone else, and not if you work for or are affiliated with a financial "
             "adviser, bank, broker or money manager. Free key: 25 calls a day (a search, "
-            "a quote or a daily history costs 1 call each), enough for a few quotes but "
+            "a quote or a daily history costs 1 call each, a London quote or history 1 more "
+            "for its currency), enough for a few quotes but "
             "not for a portfolio of a few dozen positions; quotes are end-of-day and the "
             "daily history covers the latest 100 trading days. Premium plans lift the "
             "daily limit."
@@ -190,11 +194,34 @@ class AlphaVantage(Adapter):
             raise NotCovered(f"{self.title}: {ref.symbol} is not a symbol on {ref.exchange}.")
         return {"base": base, "suffix": wanted, "mic": ref.exchange}
 
-    def _unit(self, suffix: str | None) -> tuple[str, str]:
+    async def _with_listing(self, resolved: dict[str, Any]) -> dict[str, Any]:
+        """On an exchange with a minor-unit rule the unit depends on the
+        listing's currency, which only the search reports: one search call."""
+        if resolved["suffix"] not in MINOR_UNIT_SUFFIXES:
+            return resolved
+        symbol = _symbol(resolved)
+        body = await self._api("SYMBOL_SEARCH", {"keywords": resolved["base"]}, symbol)
+        rows = body.get("bestMatches") if isinstance(body, dict) else None
+        for row in rows if isinstance(rows, list) else []:
+            if (
+                isinstance(row, dict)
+                and str(row.get("1. symbol", "")).strip().upper() == symbol.upper()
+                and row.get("8. currency")
+            ):
+                return {**resolved, "reported_currency": str(row["8. currency"])}
+        raise NotCovered(f"{self.title}: currency of {symbol} unknown.")
+
+    def _unit(self, resolved: dict[str, Any]) -> tuple[str, str]:
+        suffix = resolved["suffix"]
         if suffix is None:
             return "USD", "USD"
         if suffix in MINOR_UNIT_SUFFIXES:
-            return resolve_unit(MINOR_UNIT_SUFFIXES[suffix])
+            try:
+                return minor_unit_venue(
+                    resolved.get("reported_currency", ""), MINOR_UNIT_SUFFIXES[suffix]
+                )
+            except ValueError as exc:
+                raise NotCovered(f"{self.title}: currency of {_symbol(resolved)} unknown.") from exc
         currency = SUFFIXES[suffix][1]
         return currency, currency
 
@@ -249,9 +276,12 @@ class AlphaVantage(Adapter):
                     mic = None
                 else:
                     mic = SUFFIXES[suffix][0] if suffix else None
-                currency, unit = resolve_unit(str(row["8. currency"]))
                 if suffix in MINOR_UNIT_SUFFIXES:
-                    unit = MINOR_UNIT_SUFFIXES[suffix]
+                    currency, unit = minor_unit_venue(
+                        str(row["8. currency"]), MINOR_UNIT_SUFFIXES[suffix]
+                    )
+                else:
+                    currency, unit = resolve_unit(str(row["8. currency"]))
                 score = row.get("9. matchScore")
                 name = row.get("2. name")
                 instruments.append(
@@ -286,6 +316,7 @@ class AlphaVantage(Adapter):
         return self._resolve(request.instrument)
 
     async def quote_fetch(self, resolved: dict[str, Any]) -> dict[str, Any]:
+        resolved = await self._with_listing(resolved)
         body = await self._api("GLOBAL_QUOTE", {"symbol": _symbol(resolved)}, _symbol(resolved))
         return {"resolved": resolved, "body": body}
 
@@ -298,7 +329,7 @@ class AlphaVantage(Adapter):
         if price is None:
             # An unknown symbol answers with an empty "Global Quote".
             raise NotCovered(f"{self.title}: no price for {_symbol(resolved)}.")
-        currency, unit = self._unit(resolved["suffix"])
+        currency, unit = self._unit(resolved)
         day = row.get("07. latest trading day")
         change_pct = row.get("10. change percent")
         try:
@@ -335,6 +366,7 @@ class AlphaVantage(Adapter):
         return self._resolve(request.instrument)
 
     async def history_fetch(self, resolved: dict[str, Any]) -> dict[str, Any]:
+        resolved = await self._with_listing(resolved)
         body = await self._api(
             "TIME_SERIES_DAILY",
             {"symbol": _symbol(resolved), "outputsize": "compact"},
@@ -347,7 +379,7 @@ class AlphaVantage(Adapter):
         series = body.get("Time Series (Daily)") if isinstance(body, dict) else None
         if not isinstance(series, dict):
             raise AdapterError(f"{self.title}: unexpected history answer.")
-        currency, unit = self._unit(resolved["suffix"])
+        currency, unit = self._unit(resolved)
         bars: list[Bar] = []
         dropped = 0
         for day, row in series.items():

@@ -23,8 +23,20 @@ def _adapter():
     return AlphaVantage(dict(KEY), httpx.AsyncClient())
 
 
-def _resolved(adapter, symbol, exchange=None):
-    return adapter._resolve(InstrumentRef(symbol=symbol, exchange=exchange))
+def _resolved(adapter, symbol, exchange=None, reported=None):
+    resolved = adapter._resolve(InstrumentRef(symbol=symbol, exchange=exchange))
+    if reported is not None:
+        resolved["reported_currency"] = reported
+    return resolved
+
+
+def _by_function(**bodies):
+    """A respx side effect answering each Alpha Vantage function with its body."""
+
+    def answer(request):
+        return httpx.Response(200, json=bodies[request.url.params["function"]])
+
+    return answer
 
 
 def test_registered_and_needs_a_key():
@@ -94,17 +106,94 @@ def test_quote_from_global_quote():
     assert res.warnings == []
 
 
-def test_london_prices_are_pence():
+@pytest.mark.parametrize(
+    ("reported", "unit", "major"),
+    [
+        ("GBP", "GBX", 4.552),  # a pound listing reported as GBP is in pence
+        ("GBX", "GBX", 4.552),
+        ("USD", "USD", 455.2),  # a dollar line in London stays in dollars
+        ("EUR", "EUR", 455.2),
+    ],
+)
+def test_london_unit_follows_the_listing_currency(reported, unit, major):
     adapter = _adapter()
+    currency = "GBP" if unit == "GBX" else unit
     for exchange in ("XLON", None):
-        resolved = _resolved(adapter, "EXMP.LON" if exchange is None else "EXMP", exchange)
+        symbol = "EXMP.LON" if exchange is None else "EXMP"
+        resolved = _resolved(adapter, symbol, exchange, reported)
         q = adapter.quote_transform(
             {"resolved": resolved, "body": fixture("alphavantage/quote_exmp_lon.json")},
             QuoteRequest(instrument=InstrumentRef(symbol="EXMP", exchange="XLON")),
         ).data
-        assert (q.price.currency, q.price.unit) == ("GBP", "GBX")
-        assert q.price.in_major() == pytest.approx(4.552)
+        assert (q.price.currency, q.price.unit) == (currency, unit)
+        assert q.price.in_major() == pytest.approx(major)
         assert q.instrument.exchange == "XLON"
+        h = adapter.history_transform(
+            {"resolved": resolved, "body": fixture("alphavantage/daily_exmp_lon.json")},
+            HistoryRequest(instrument=InstrumentRef(symbol="EXMP", exchange="XLON")),
+        ).data
+        assert (h.currency, h.unit) == (currency, unit)
+    row = {"1. symbol": "EXMP.LON", "3. type": "ETF", "8. currency": reported}
+    found = adapter.search_instrument_transform(
+        {"bestMatches": [row]}, SearchRequest(query="EXMP")
+    ).data.instruments[0]
+    assert (found.currency, found.extras["alphavantage_price_unit"]) == (currency, unit)
+
+
+def test_london_without_a_known_currency_is_not_covered():
+    adapter = _adapter()
+    with pytest.raises(NotCovered, match="currency of EXMP.LON unknown"):
+        adapter.quote_transform(
+            {
+                "resolved": _resolved(adapter, "EXMP", "XLON"),
+                "body": fixture("alphavantage/quote_exmp_lon.json"),
+            },
+            QuoteRequest(instrument=InstrumentRef(symbol="EXMP", exchange="XLON")),
+        )
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_london_quote_asks_the_search_for_its_currency():
+    search = {
+        "bestMatches": [
+            {"1. symbol": "EXMP", "3. type": "Equity", "8. currency": "USD"},
+            {"1. symbol": "EXMP.LON", "3. type": "ETF", "8. currency": "EUR"},
+        ]
+    }
+    route = respx.get(BASE).mock(
+        side_effect=_by_function(
+            SYMBOL_SEARCH=search, GLOBAL_QUOTE=fixture("alphavantage/quote_exmp_lon.json")
+        )
+    )
+    res = await _adapter().run(
+        "quote", QuoteRequest(instrument=InstrumentRef(symbol="EXMP", exchange="XLON"))
+    )
+    assert (res.data.price.currency, res.data.price.unit, res.data.price.value) == (
+        "EUR",
+        "EUR",
+        455.2,
+    )
+    assert [c.request.url.params["function"] for c in route.calls] == [
+        "SYMBOL_SEARCH",
+        "GLOBAL_QUOTE",
+    ]
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_london_symbol_the_search_does_not_know():
+    route = respx.get(BASE).mock(
+        side_effect=_by_function(
+            SYMBOL_SEARCH={"bestMatches": []},
+            GLOBAL_QUOTE=fixture("alphavantage/quote_exmp_lon.json"),
+        )
+    )
+    with pytest.raises(NotCovered, match="currency of EXMP.LON unknown"):
+        await _adapter().run(
+            "quote", QuoteRequest(instrument=InstrumentRef(symbol="EXMP", exchange="XLON"))
+        )
+    assert route.call_count == 1
 
 
 def test_empty_quote_is_not_covered():
@@ -121,7 +210,7 @@ def test_empty_quote_is_not_covered():
 
 def test_daily_history_oldest_first_in_pence():
     adapter = _adapter()
-    resolved = _resolved(adapter, "EXMP", "XLON")
+    resolved = _resolved(adapter, "EXMP", "XLON", "GBX")
     req = HistoryRequest(instrument=InstrumentRef(symbol="EXMP", exchange="XLON"))
     res = adapter.history_transform(
         {"resolved": resolved, "body": fixture("alphavantage/daily_exmp_lon.json")}, req
@@ -150,7 +239,7 @@ def test_daily_history_oldest_first_in_pence():
 
 def test_history_period_and_its_limit():
     adapter = _adapter()
-    resolved = _resolved(adapter, "EXMP", "XLON")
+    resolved = _resolved(adapter, "EXMP", "XLON", "GBX")
     body = fixture("alphavantage/daily_exmp_lon.json")
     inside = adapter.history_transform(
         {"resolved": resolved, "body": body},
@@ -220,12 +309,16 @@ async def test_quote_call_and_us_assumption():
 @respx.mock
 async def test_history_call_uses_the_free_output_size():
     route = respx.get(BASE).mock(
-        return_value=httpx.Response(200, json=fixture("alphavantage/daily_exmp_lon.json"))
+        side_effect=_by_function(
+            SYMBOL_SEARCH=fixture("alphavantage/search_example.json"),
+            TIME_SERIES_DAILY=fixture("alphavantage/daily_exmp_lon.json"),
+        )
     )
-    await _adapter().run(
+    res = await _adapter().run(
         "history", HistoryRequest(instrument=InstrumentRef(symbol="EXMP", exchange="XLON"))
     )
-    params = route.calls[0].request.url.params
+    assert (res.data.currency, res.data.unit) == ("GBP", "GBX")
+    params = route.calls[1].request.url.params
     assert (params["function"], params["symbol"], params["outputsize"]) == (
         "TIME_SERIES_DAILY",
         "EXMP.LON",

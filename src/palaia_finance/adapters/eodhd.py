@@ -12,10 +12,13 @@ API: https://eodhd.com/api, ``api_token`` as query parameter, ``fmt=json``.
 Errors: 401 invalid key, 402 daily calls used up, 403 not in the plan, 404
 unknown ticker (charged anyway), 429 minute limit with Retry-After.
 
-Units: EODHD quotes London (LSE) listings in pence; its documentation says
-so, and the search reports their currency as GBX. Prices on LSE are
-therefore GBX; other exchanges use the exchange currency below unless the
-search reports a minor unit.
+Units: EODHD quotes London (LSE) pound listings in pence; its
+documentation says so, and the search reports their currency as GBX. London
+also lists lines in other currencies (USD, EUR), which the search reports as
+such and which are priced in that currency. On LSE the search's currency
+decides: GBP or GBX means GBX, any other currency stays as reported. A London
+symbol without a search answer costs one search call to learn it. Other
+exchanges use the search's currency, else the exchange currency below.
 """
 
 from __future__ import annotations
@@ -40,7 +43,7 @@ from ..models import (
     SearchRequest,
     SearchResult,
 )
-from ..units import resolve_unit
+from ..units import minor_unit_venue, resolve_unit
 from .base import (
     Adapter,
     AdapterError,
@@ -98,7 +101,8 @@ EXCHANGES: dict[str, tuple[tuple[str, ...], str]] = {
 
 MIC_TO_CODE: dict[str, str] = {mic: code for code, (mics, _) in EXCHANGES.items() for mic in mics}
 
-#: Exchanges whose prices EODHD delivers in a minor unit, by documented rule.
+#: Exchanges whose home-currency listings EODHD delivers in a minor unit, by
+#: documented rule; listings in other currencies there stay as reported.
 MINOR_UNIT_EXCHANGES = {"LSE": "GBX"}
 
 INTRADAY = {"1m": "1m", "5m": "5m", "1h": "1h"}
@@ -141,7 +145,8 @@ class Eodhd(Adapter):
         limits=(
             "Personal plans are for your own use only, not for business purposes; do not "
             "share the key. Free plan: 20 calls a day and one year of history (a quote or "
-            "a daily history costs 1 call, intraday bars 5). Paid plans from 100,000 calls "
+            "a daily history costs 1 call, intraday bars 5, a London symbol 1 more for "
+            "its currency). Paid plans from 100,000 calls "
             "a day."
         ),
     )
@@ -172,20 +177,24 @@ class Eodhd(Adapter):
         else:
             code = None
         if ref.symbol and code:
-            return {
-                "ticker": f"{ref.symbol}.{code}",
-                "code": code,
-                "symbol": ref.symbol,
-                "mic": ref.exchange,
-            }
+            return await self._with_listing(
+                {
+                    "ticker": f"{ref.symbol}.{code}",
+                    "code": code,
+                    "symbol": ref.symbol,
+                    "mic": ref.exchange,
+                }
+            )
         if ref.symbol and not ref.isin:
             symbol, _, suffix = ref.symbol.partition(".")
             if suffix and suffix.upper() in EXCHANGES:
-                return {
-                    "ticker": f"{symbol}.{suffix.upper()}",
-                    "code": suffix.upper(),
-                    "symbol": symbol,
-                }
+                return await self._with_listing(
+                    {
+                        "ticker": f"{symbol}.{suffix.upper()}",
+                        "code": suffix.upper(),
+                        "symbol": symbol,
+                    }
+                )
             return {
                 "ticker": f"{ref.symbol}.US",
                 "code": "US",
@@ -210,19 +219,38 @@ class Eodhd(Adapter):
             "mic": ref.exchange,
         }
 
+    async def _with_listing(self, resolved: dict[str, Any]) -> dict[str, Any]:
+        """On an exchange with a minor-unit rule the unit depends on the
+        listing's currency, which only the search reports: one search call."""
+        code, symbol = resolved["code"], resolved["symbol"]
+        if code not in MINOR_UNIT_EXCHANGES:
+            return resolved
+        rows = await self._api(
+            f"search/{urlquote(symbol)}", {"exchange": code, "limit": 50}, resolved["ticker"]
+        )
+        for row in rows if isinstance(rows, list) else []:
+            if (
+                isinstance(row, dict)
+                and str(row.get("Code", "")).upper() == symbol.upper()
+                and row.get("Exchange") == code
+            ):
+                return {**resolved, "search_row": row}
+        raise NotCovered(
+            f"{self.title}: currency of {resolved['ticker']} unknown; name the ISIN instead."
+        )
+
     def _unit(self, code: str, search_row: dict[str, Any] | None) -> tuple[str, str]:
-        if search_row and search_row.get("Currency"):
-            try:
-                currency, unit = resolve_unit(str(search_row["Currency"]))
-            except ValueError:
-                currency = unit = ""
-            if currency:
-                if code in MINOR_UNIT_EXCHANGES:
-                    unit = MINOR_UNIT_EXCHANGES[code]
-                return currency, unit
+        reported = str(search_row.get("Currency") or "") if search_row else ""
         if code in MINOR_UNIT_EXCHANGES:
-            minor = MINOR_UNIT_EXCHANGES[code]
-            return resolve_unit(minor)
+            try:
+                return minor_unit_venue(reported, MINOR_UNIT_EXCHANGES[code])
+            except ValueError as exc:
+                raise NotCovered(f"{self.title}: currency of the {code} listing unknown.") from exc
+        if reported:
+            try:
+                return resolve_unit(reported)
+            except ValueError:
+                pass
         entry = EXCHANGES.get(code)
         if entry is None:
             raise NotCovered(f"{self.title}: currency of exchange {code} unknown.")
