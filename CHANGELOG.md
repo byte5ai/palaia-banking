@@ -16,6 +16,9 @@ All notable changes to this add-on. The format follows
   (keyless public API) without a key; eodhd and cointracking with the owner's
   key, coinmarketcap with a key for its API terms and higher limits. The setting
   `services` chooses them and their order.
+- Service coingecko (opt-in, free Demo key optional): `crypto_quote` and daily
+  `crypto_history`; every result carries "Powered by Coingecko" and is marked
+  as not storable, keyless results also as not for scheduled polling.
 - Indicators SMA, EMA, RSI, MACD, Bollinger bands and ATR, checked against
   reference values from an independent implementation of the textbook
   definitions (`tests/fixtures/indicators/make_reference.py`).
