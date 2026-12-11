@@ -301,7 +301,24 @@ live).
   element "Produktbezeichnung". The completed form goes by email to
   registrierung@hbci-zka.de (SIZ GmbH on behalf of Deutsche Kreditwirtschaft);
   the number usually arrives within 10–15 working days (fints.org,
-  2026-12-10). Filed on 2026-12-10; the number is pending (issue #3).
+  2026-12-10). Filed on 2026-12-10; **the 25-character number arrived on
+  2026-12-11** and is kept outside this repository (issue #3). Conditions
+  from SIZ's answer:
+  - it goes, in full, only into the field "Produktbezeichnung" of segment
+    HKVVB;
+  - it may be used only in the registered product and must not be published
+    separately; it should not appear in public source code. Official,
+    unmodified builds may contain it as long as it is not openly visible
+    there; whoever runs such a build needs no registration of their own,
+    whoever builds from source must register themselves;
+  - banks take new numbers over in weekly batches, each on its own schedule
+    (days to several weeks), so the add-on may work at one bank and not yet at
+    another. The add-on reports that case as such ("this bank does not accept
+    the product registration yet"), not as a login failure;
+  - payment initiation and account information services licensed under PSD2
+    may no longer use FinTS for payment accounts. palaia is software the
+    owner runs for their own accounts, not such a service offered to others
+    (our reading, not legal advice).
 - **Library:** hbci4java (most complete, Java, LGPL) or python-fints plus an own
   parser for depot transactions (leaner, Python). Comparison in issue #3.
 
@@ -411,5 +428,13 @@ live call; the unit rules from section 7 are covered there.
   separated cleanly per user inside the add-on?
 - Bank PIN: storage and display rules.
 - FinTS library: hbci4java or python-fints.
+- FinTS product registration in the image: the official image on ghcr.io is
+  public, and anyone can unpack its files. How does the number get into the
+  release build (Actions secret at build time) so that it is "not openly
+  visible" there, and how does a self-built image take the builder's own
+  number (a setting)?
+- palaia with several users at one installation: does one owner's palaia
+  serving other people's bank accounts still count as the account holders'
+  own software (PSD2 note above)?
 - Tax figures: deliberately not in the first step. The data from 6.3 (FIFO,
   closed lots) would be the basis if they come later.
