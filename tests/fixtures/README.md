@@ -8,8 +8,11 @@ All values in these fixtures are invented. They keep the JSON shape the
 adapters read, with round-ish numbers and consistent timestamps; they are not
 copies, excerpts or rewrites of a real response.
 
-- `coinmarketcap/`, `eodhd/`, `kraken/`, `cointracking/getbalance.json`,
+- `coinmarketcap/`, `coingecko/`, `eodhd/`, `kraken/`, `cointracking/getbalance.json`,
   `cointracking/getgains.json`
+- `coingecko/rate_limited.json`, `coingecko/plan_restricted.json`,
+  `coingecko/wrong_key.json`: error bodies with CoinGecko's documented error
+  codes and invented text, which the adapter must never pass on.
 - `cointracking/no_key.json`, `cointracking/sign_incorrect.json`: the short
   error bodies of CoinTracking's API (an error code and a message).
 - `indicators/reference.json`: a made-up price series with expected indicator
