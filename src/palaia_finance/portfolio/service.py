@@ -444,6 +444,8 @@ class PortfolioService:
             what=f"instrument search for {query!r}",
         )
         call.took(env)
+        # The service asked; a watchlist asks it for nothing more (6.5).
+        fields["_asked"] = env.provider
         matches = (env.data or {}).get("instruments") or []
         match = _pick(matches, inp)
         if match is None or not _storable(env):

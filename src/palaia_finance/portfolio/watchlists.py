@@ -256,8 +256,8 @@ class WatchlistService:
                 have = {r["service"] for r in store.symbols(int(ident["id"]))}
             else:
                 ident = resolved.fields or {}
-                listing = ident.get("_listing")
-                have = {listing["service"]} if listing else set()
+                # The service that resolved it is not asked again.
+                have = {ident["_asked"]} if ident.get("_asked") else set()
             listings: list[dict[str, Any]] = []
             if ident.get("kind") == "security":
                 wanted = [a.name for a in self._symbol_services("security") if a.name not in have]

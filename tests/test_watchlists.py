@@ -192,6 +192,11 @@ async def test_an_instrument_is_resolved_once_with_the_symbol_of_each_active_ser
     assert lookup.calls.count("search_instrument") == 1
     assert len(service.store.instruments()) == 1
 
+    # A security no service resolves: each service is asked once.
+    await add(service, second, isin=GAMMA)
+    assert market.calls.count("search_instrument") == 2
+    assert lookup.calls.count("search_instrument") == 2
+
     # Only the symbols of services active now are listed.
     alone = WatchlistService(
         PortfolioService(service.core.settings, Router([market]), today=lambda: TODAY)
