@@ -1,0 +1,1 @@
+{"ticker":"AAPL","queryCount":1,"resultsCount":1,"adjusted":true,"results":[{"T":"AAPL","v":1000000,"vw":100.25,"o":100.5,"c":100.0,"h":101.5,"l":99.5,"t":1796868000000,"n":5000}],"status":"OK","request_id":"made-up-0001"}

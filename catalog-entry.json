@@ -21,12 +21,17 @@
         "type": "string",
         "default": "frankfurter, openfigi, kraken, coinmarketcap",
         "title": "Market data services",
-        "description": "The services the add-on asks, in this order, separated by commas. Without a key: frankfurter (ECB exchange rates), openfigi (find stocks and ETFs by name, ISIN or WKN), kraken (crypto prices and history for coins traded on Kraken), coinmarketcap (prices of nearly every coin; better with a key, entered below). Add only if you want it: coingecko (prices and daily close prices of nearly every coin; without a key only for occasional requests, a free Demo key entered below is recommended). With a key: eodhd (stock and ETF prices and history), cointracking (your own CoinTracking portfolio)."
+        "description": "The services the add-on asks, in this order, separated by commas. Without a key: frankfurter (ECB exchange rates), openfigi (find stocks and ETFs by name, ISIN or WKN), kraken (crypto prices and history for coins traded on Kraken), coinmarketcap (prices of nearly every coin; better with a key, entered below). Add only if you want it: coingecko (prices and daily close prices of nearly every coin; without a key only for occasional requests, a free Demo key entered below is recommended). With a key: eodhd (stock and ETF prices and history), massive (US stock and ETF closing prices and history), cointracking (your own CoinTracking portfolio)."
       },
       "eodhd_api_key": {
         "type": "secret",
         "title": "EODHD API key",
         "description": "For the service eodhd. Personal use only: the data and results are for you alone, not for business purposes, and the key may not be shared. The free plan allows 20 calls a day, enough for a few quotes but not for a portfolio of a few dozen positions with history; paid plans start at 19.99 USD a month."
+      },
+      "massive_api_key": {
+        "type": "secret",
+        "title": "Massive API key",
+        "description": "For the service massive (US stocks and ETFs only). Personal, non-commercial use only, with non-professional status: the data and results are for you alone, and the key may not be shared. Your AI provider must not train on your conversations; turn that off in your AI app. The free Stocks Basic plan allows 5 calls a minute, end-of-day data from 8:15 PM New York time and two years of history; paid plans start at 29 USD a month without a call limit."
       },
       "coinmarketcap_api_key": {
         "type": "secret",

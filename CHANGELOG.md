@@ -22,6 +22,9 @@ All notable changes to this add-on. The format follows
 - Indicators SMA, EMA, RSI, MACD, Bollinger bands and ATR, checked against
   reference values from an independent implementation of the textbook
   definitions (`tests/fixtures/indicators/make_reference.py`).
+- Service massive (formerly Polygon.io) with the owner's key: US stocks and
+  ETFs, search, previous close and daily history from the free Stocks Basic
+  endpoints.
 - Terms check per service in `docs/providers/`.
 - Container image for linux/amd64 and linux/arm64 under palaia's add-on
   posture, smoke test, and palaia's catalog entry with its check.
