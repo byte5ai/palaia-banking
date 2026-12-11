@@ -94,7 +94,8 @@ f) If a provider changes its terms so that the use is no longer allowed, its
 - **Finnhub** (key) [checked 2026-12-11, undated terms] Personal use allowed;
   no redistribution or sharing "with anyone or any 3rd party without written
   approval", no AI clause. Unclear whether passing data to a hosted AI model
-  counts as sharing; no adapter before Finnhub confirms it in writing. Data
+  counts as sharing; no adapter; no confirmation is
+  requested (decided 2026-12-11). Data
   must be deleted when the subscription ends.
 - **Marketstack** (key) [checked 2026-12-11, APILayer agreement] The free plan
   is very likely "Freeware … solely for Customer's own testing and evaluation
@@ -131,14 +132,15 @@ that should not be charged (guideline 19).
   use without passing the data on to "other persons or third parties", but the
   website terms of 2017-02-20 forbid accessing prices "automatically without
   the interaction of a natural person", which contradicts Art. 25(b) of the
-  regulation above. No adapter before Börse Stuttgart confirms automated
-  access and use with a hosted AI model in writing.
+  regulation above. No adapter: no confirmation is requested (decided
+  2026-12-11).
 - **gettex delayed data** (no key) [checked 2026-12-11] MUND (leverage
   products) and MUNC, CSV every 15 minutes. Allowed for a natural person
   "exclusively for his/her private purposes", no disclosure "to third
   parties"; nothing on automated access or storage. Open: whether passing
   prices to a hosted AI model counts as disclosure to a third party; with a
-  local model it does not.
+  local model it does not. No adapter; no confirmation is
+  requested (decided 2026-12-11).
 - **Interactive Brokers** (account) [unchecked] data packages for
   Frankfurt/Xetra and Stuttgart including Euwax. Only community MCP servers.
   Later stage.
@@ -597,10 +599,6 @@ service, without a live call; the unit rules from section 7 are covered there.
   liability law (ProdHaftG § 2 No. 3, in force since 2026-12-09); the terms of
   use next to the MIT licence; the ZAG reading for rented servers and the
   beta; a German liability notice next to MIT. Who reviews it is open.
-- Written confirmations before the matching adapters ship: Börse Stuttgart
-  (automated access, use with a hosted AI model), gettex and Finnhub (hosted AI
-  model is no third party), optionally Deutsche Börse (§10 not for delayed
-  data).
 - Several services require that the AI provider may not train on the user's
   conversations (FMP, TradingView). The setup notes ask every user to turn
   that use off in their AI app.
