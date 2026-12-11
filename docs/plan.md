@@ -15,7 +15,7 @@ The owner's AI apps get one finance add-on in palaia with three parts:
 - **Portfolio and watchlists:** stored in palaia. Every connected AI app
   (Claude, ChatGPT, …) sees the same data, and the owner maintains it once.
 - **Bank access:** read-only access to German bank accounts and securities
-  depots over FinTS (issue #3).
+  depots over FinTS (issue #20).
 
 The add-on is open source (MIT) and published by byte5. It must not contain
 any of the usual traps that lead to a cease-and-desist letter.
@@ -265,7 +265,7 @@ Firecrawl or Playwright.
 
 ## 8. Bank access over FinTS
 
-The research behind this section is in issue #3 (web research, not tested
+The research behind this section is in issue #20 (web research, not tested
 live).
 
 - **Scope:** balances, account transactions, depot holdings and, where the
@@ -293,7 +293,7 @@ live).
 - **Untrusted content:** booking texts are free text written by third
   parties; the `network` permission framing from byte5ai/palaia#802 applies.
 - **Bank quirks:** every bank server behaves a little differently (example
-  from issue #3: one asks for several TANs beyond a 90-day range and reports
+  from issue #20: one asks for several TANs beyond a 90-day range and reports
   zero values). Handling these across all German banks is the largest part
   of the work, which is why the library choice below rests on proven bank
   coverage.
@@ -315,7 +315,7 @@ live).
   registrierung@hbci-zka.de (SIZ GmbH on behalf of Deutsche Kreditwirtschaft);
   the number usually arrives within 10–15 working days (fints.org,
   2026-12-10). Filed on 2026-12-10; **the 25-character number arrived on
-  2026-12-11** and is kept outside this repository (issue #3). Conditions
+  2026-12-11** and is kept outside this repository (issue #20). Conditions
   from SIZ's answer:
   - it goes, in full, only into the field "Produktbezeichnung" of segment
     HKVVB;
@@ -412,7 +412,7 @@ least because it holds the owner's memory with sensitive content.
   it, found only by users at those banks. The cost of hbci4java is a Java
   runtime in the container and a small bridge between the Python MCP server
   and a Java process; that bridge is our own code and fully testable without
-  a bank. Comparison in issue #3.
+  a bank. Comparison in issue #20.
 - **Testing:** there is no public FinTS test server; anyone testing needs an
   account at a German bank (GnuCash wiki, "FinTS Test Server"). So:
   - CI tests everything that is ours without a bank: the bridge, mapping
