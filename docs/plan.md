@@ -215,7 +215,7 @@ Firecrawl or Playwright.
   to palaia reads and maintains the same data through the add-on. An existing
   import of trade confirmations outside palaia books into it through the write
   tools, so there is only one portfolio truth.
-- Portfolios: any number per owner (for example "comdirect", "Crypto"), each
+- Portfolios: any number per owner (for example "Depot", "Crypto"), each
   with a name, bank or broker (free text) and base currency.
 - Linked portfolio from CoinTracking: the owner can link their CoinTracking
   account as a read-only portfolio. Its positions come from CoinTracking's
