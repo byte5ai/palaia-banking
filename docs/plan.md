@@ -165,7 +165,9 @@ that should not be charged (guideline 19).
   about 5 calls/minute, coarse candles. No AI clause. Caching "not encouraged";
   if cached, refresh "at least every 24 hours", so no permanent price history.
   The keyless API is meant for testing and not for "scheduled polling"; the
-  adapter uses it only on request.
+  adapter uses it only on request. Adapter `coingecko` (crypto_quote,
+  daily crypto_history; opt-in, not among the default services; details in
+  docs/providers/coingecko.md).
 - **CoinMarketCap** (key optional; Basic plan free) [checked] The personal terms allow
   viewing, downloading and caching for one's own use. No redistribution, no
   sharing of the key, no commercial use, storage only as a cache. No AI clause
