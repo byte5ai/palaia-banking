@@ -36,9 +36,14 @@ one through the keyless public API. Every result says which in
   24 Nov 2025), not the API terms. They are written for the website and app:
   - personal, non-commercial use only, unless agreed separately (2.1);
   - no automated data gathering, and no downloading or storing of content,
-    "unless expressly authorized by CMC" (5.1.04). The keyless API is CMC's own
-    offer for scripts and agents, which reads as authorisation of automated
-    access; storing is not authorised anywhere;
+    "unless expressly authorized by CMC" (5.1.04). CMC's own documentation of
+    the keyless API authorises automated access expressly (checked
+    2026-12-11, [Keyless Public API](https://coinmarketcap.com/api/documentation/pro-api-reference/keyless-public-api/)):
+    it "gets authoritative crypto market data into a script, an agent, or a
+    prototype", shows a polling script, says "Keyless calls run the same way
+    at any scale" and offers the keyless OpenAPI file to load "into an SDK
+    generator, Postman, or an AI agent". Storing is authorised nowhere, so the
+    add-on does not store keyless data;
   - no aggregating content to make it available to third parties (5.1.02);
   - content may not be the basis of a financial product without CMC's written
     consent (disclaimer section);
