@@ -282,7 +282,9 @@ live).
   and gives up unattended runs. A short, factual note in the setting's
   help text and on the first bank setup, as other personal banking tools
   give it: the PIN is stored on the owner's server so that fetches can run
-  unattended; the add-on can only read, never pay.
+  unattended; the add-on can only read, never pay. The note also says that
+  palaia's encryption key lies next to the data, since banks' conditions
+  forbid storing the PIN "unsecured" electronically.
 - **Approval as a tool flow:** a fetch can return "approval needed in the
   bank's app" and offers a way to continue, plus a signal to the owner (same
   need as byte5ai/palaia-browser#2). How often approval is needed differs
@@ -347,7 +349,8 @@ live).
     and the image config;
   - it is written into the package in an encoded form, so neither the image
     metadata nor a plain-text search over the files shows it, and it never
-    appears in logs, tool results or error messages (tests check this, as
+    appears in logs, tool results, error messages, diagnostic reports or
+    the FinTS library's own message dumps (HKVVB) (tests check this, as
     they do for API keys);
   - honest limit: the image on ghcr.io is public, and whoever unpacks it and
     reads the code can recover the number. That is the same level of
@@ -366,6 +369,13 @@ live).
   the licence grants no right to it. The terms also point out that running
   it for other people's accounts as a service can be an account information
   service needing BaFin registration (8.1).
+- **If the number is blocked:** Deutsche Kreditwirtschaft can block a
+  misused number. The release workflow then takes a new number from the
+  same secret, and the add-on reports a rejected registration as such, so
+  owners know to update the image.
+- **Product name:** the registration is for "palaia" (category
+  Web-Server); the number ships in the image of this add-on, which is part
+  of palaia. Noted, not asked of SIZ (decision above).
 - **How others handle it** (checked 2026-12-11):
   - python-fints shipped a built-in default number until 3.x. Deutsche
     Kreditwirtschaft asked the maintainers to stop because it "undermines the
