@@ -529,9 +529,15 @@ service, without a live call; the unit rules from section 7 are covered there.
 
 ## 11. Open questions
 
-- Does the principle "byte5 ships only software; data is fetched under the
-  owner's contract" hold legally for all services with a key? Is there a case
-  where byte5 is liable anyway?
+- Legal review (assessment of 2026-12-11, not legal advice): no high risk
+  found for byte5 as publisher; software that runs only on the user's own
+  machines is no account information service (BaFin, ZAG leaflet B.VII).
+  The market-data release needs no lawyer. Before the bank-access release a
+  short review of four points is recommended: whether a GmbH publishing free
+  open source acts "outside a commercial activity" under the new product
+  liability law (ProdHaftG § 2 No. 3, in force since 2026-12-09); the terms of
+  use next to the MIT licence; the ZAG reading for rented servers and the
+  beta; a German liability notice next to MIT. Who reviews it is open.
 - May the exchanges' delayed data files be fetched automatically? Does
   Deutsche Börse's §10 (use in AI) also apply to delayed data?
 - Check the terms of the [unchecked] services, especially clauses on AI and
