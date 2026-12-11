@@ -304,6 +304,10 @@ Firecrawl or Playwright.
   for the stored instruments and the FinTS requests to the owner's banks.
 - Use: only through the tools. palaia is an MCP hub; its web interface is
   for administration, so the add-on has no view of its own there.
+  A visual view, if wanted, is built by the owner's AI client from the tool
+  results (for example as an artifact); that is outside palaia's and the
+  add-on's scope. The tools therefore return complete structured data, not
+  pre-formatted text.
 
 ## 7. Units and plausibility
 
