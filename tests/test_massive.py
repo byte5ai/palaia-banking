@@ -152,7 +152,7 @@ def test_daily_bars_take_the_utc_date_of_t():
     )
     # Massive adjusts for splits only, so no dividend-adjusted close is claimed.
     assert last.adjusted_close is None
-    assert res.data.extras["massive_split_adjusted"] is True
+    assert res.data.basis == "split_adjusted"
     assert (res.data.currency, res.data.unit) == ("USD", "USD")
     assert [w.code for w in res.warnings] == ["row_dropped"]
 
@@ -191,6 +191,56 @@ async def test_history_asks_for_the_given_range():
     )
     params = route.calls[0].request.url.params
     assert (params["adjusted"], params["sort"]) == ("true", "asc")
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_history_as_traded_asks_for_unadjusted_bars_and_says_so():
+    body = fixture("massive/range_aapl_1d.json")
+    body["adjusted"] = False
+    route = respx.get(f"{BASE}/v2/aggs/ticker/AAPL/range/1/day/2026-11-30/2026-12-08").mock(
+        return_value=httpx.Response(200, json=body)
+    )
+    res = await _adapter().run(
+        "history",
+        HistoryRequest(
+            instrument=InstrumentRef(symbol="AAPL", exchange="XNYS"),
+            start=date(2026, 11, 30),
+            end=date(2026, 12, 8),
+            basis="as_traded",
+        ),
+    )
+    assert route.calls[0].request.url.params["adjusted"] == "false"
+    assert res.data.basis == "as_traded"
+
+
+def test_history_basis_follows_the_answer_not_the_request():
+    # An answer that says it is adjusted is labelled so, whatever was asked.
+    body = fixture("massive/range_aapl_1d.json")
+    body["adjusted"] = True
+    res = _adapter().history_transform(
+        {"resolved": {"ticker": "AAPL"}, "body": body},
+        HistoryRequest(instrument=InstrumentRef(symbol="AAPL", exchange="XNAS"), basis="as_traded"),
+    )
+    assert res.data.basis == "split_adjusted"
+
+
+def test_no_massive_result_may_be_stored():
+    resolved = {"ticker": "AAPL", "mic": "XNAS"}
+    a = _adapter()
+    quote = a.quote_transform(
+        {"resolved": resolved, "body": fixture("massive/prev_aapl.json")},
+        _quote(InstrumentRef(symbol="AAPL", exchange="XNAS")),
+    )
+    history = a.history_transform(
+        {"resolved": resolved, "body": fixture("massive/range_aapl_1d.json")},
+        HistoryRequest(instrument=InstrumentRef(symbol="AAPL", exchange="XNAS")),
+    )
+    search = a.search_instrument_transform(
+        fixture("massive/tickers_apple.json"), SearchRequest(query="apple")
+    )
+    for res in (quote, history, search):
+        assert res.extras["storage_allowed"] is False
 
 
 def test_default_range_ends_on_the_last_day_the_free_plan_serves():
@@ -292,3 +342,164 @@ def test_missing_key_is_reported():
     assert [c.env for c in Massive({}, httpx.AsyncClient()).missing_credentials()] == [
         "MASSIVE_API_KEY"
     ]
+
+
+# ------------------------------------------------- the portfolio on Massive
+#
+# The real Massive adapter behind the real router and portfolio, against
+# made-up answers. EXMP is an invented ticker: 10 shares bought in January,
+# split 1:2 on 2026-06-01. Massive's split-adjusted close for a day before
+# the split is half the as-traded one.
+
+TODAY = date(2026, 12, 9)
+EXMP_NAME = "Example Massive Corp"
+EXMP_FIGI = "BBG00EXMPL01"
+EXMP_CLOSE = 123.45
+
+
+def _ms(day: date) -> int:
+    return int(datetime(day.year, day.month, day.day, tzinfo=UTC).timestamp() * 1000)
+
+
+def _massive_market() -> None:
+    """Routes for search, previous close and daily bars of EXMP and EXMW."""
+    rows = [
+        {
+            "ticker": t,
+            "name": EXMP_NAME,
+            "market": "stocks",
+            "primary_exchange": "XNAS",
+            "type": "CS",
+            "active": True,
+            "currency_name": "usd",
+            "composite_figi": EXMP_FIGI,
+        }
+        for t in ("EXMP", "EXMW")
+    ]
+    respx.get(TICKERS).mock(
+        return_value=httpx.Response(200, json={"results": rows, "status": "OK"})
+    )
+    for t in ("EXMP", "EXMW"):
+        respx.get(f"{BASE}/v2/aggs/ticker/{t}/prev").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "adjusted": True,
+                    "results": [{"c": EXMP_CLOSE, "t": _ms(date(2026, 12, 8))}],
+                    "status": "OK",
+                },
+            )
+        )
+
+    def bars(request: httpx.Request) -> httpx.Response:
+        adjusted = request.url.params.get("adjusted", "true") != "false"
+        before_split = 50.0 if adjusted else 100.0
+        return httpx.Response(
+            200,
+            json={
+                "adjusted": adjusted,
+                "results": [
+                    {"c": before_split, "t": _ms(date(2026, 2, 27))},
+                    {"c": 55.0, "t": _ms(date(2026, 6, 30))},
+                ],
+                "status": "OK",
+            },
+        )
+
+    respx.get(url__startswith=f"{BASE}/v2/aggs/ticker/EXMP/range/1/day/").mock(side_effect=bars)
+
+
+def _service(tmp_path):
+    from palaia_finance.portfolio.service import PortfolioService
+    from palaia_finance.router import Router
+    from palaia_finance.settings import load
+
+    settings = load({"PALAIA_FINANCE_DATA_DIR": str(tmp_path / "db")}, set())
+    return PortfolioService(settings, Router([_adapter()]), today=lambda: TODAY)
+
+
+async def _depot_with_a_split(service) -> int:
+    from palaia_finance.portfolio.models import InstrumentInput, PortfolioInput, TransactionInput
+
+    out = await service.create_portfolio(PortfolioInput(name="US", base_currency="USD"))
+    pid = out["data"]["changes"][0]["after"]["id"]
+    exmp = InstrumentInput(symbol="EXMP", exchange="XNAS")
+    out = await service.add_transaction(
+        TransactionInput(
+            portfolio_id=pid,
+            instrument=exmp,
+            type="buy",
+            date=date(2026, 1, 5),
+            quantity=10,
+            price=90.0,
+            currency="USD",
+        )
+    )
+    assert out["error"] is None, out
+    out = await service.corporate_action(pid, exmp, date(2026, 6, 1), 1, 2, note="split 1:2")
+    assert out["error"] is None, out
+    return pid
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_past_valuations_pair_as_traded_closes_with_the_shares_held_then(tmp_path):
+    _massive_market()
+    service = _service(tmp_path)
+    pid = await _depot_with_a_split(service)
+    out = await service.holdings_history(pid, None, [date(2026, 3, 2), date(2026, 7, 1)])
+    assert out["error"] is None, out
+    before, after = out["data"]["valuations"]
+    # 10 shares at the as-traded 100 USD, not at the split-adjusted 50.
+    assert (before["value"], before["complete"]) == (1000.0, True)
+    assert before["positions"][0]["quantity"] == 10
+    # After the split: 20 shares at 55 USD.
+    assert (after["value"], after["complete"]) == (1100.0, True)
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_nothing_from_massive_is_written_to_the_database(tmp_path):
+    import sqlite3
+
+    from palaia_finance.portfolio.models import EntryInput, InstrumentInput, WatchlistInput
+    from palaia_finance.portfolio.store import DB_NAME
+    from palaia_finance.portfolio.watchlists import WatchlistService
+
+    _massive_market()
+    service = _service(tmp_path)
+    pid = await _depot_with_a_split(service)
+    # A valuation priced by Massive (its close would be the last valuation price).
+    listed = await service.portfolio_list(pid)
+    assert listed["error"] is None, listed
+    (pos,) = listed["data"]["portfolios"][0]["positions"]
+    assert pos["price"]["value"] == EXMP_CLOSE and pos["price"]["source"] == "massive"
+    assert listed["metadata"]["extras"]["storage_allowed"] is False
+    # A watchlist entry for an instrument only Massive knows.
+    watch = WatchlistService(service)
+    out = await watch.create(WatchlistInput(name="Ideas"))
+    wid = out["data"]["changes"][0]["after"]["id"]
+    out = await watch.add(
+        EntryInput(watchlist_id=wid, instrument=InstrumentInput(symbol="EXMW", exchange="XNAS"))
+    )
+    assert out["error"] is None, out
+    assert "not_stored" in [w["code"] for w in out["warnings"]]
+
+    conn = sqlite3.connect(tmp_path / "db" / DB_NAME)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM valuation_prices").fetchone() == (0,)
+        assert conn.execute("SELECT COUNT(*) FROM instrument_symbols").fetchone() == (0,)
+        rows = conn.execute(
+            "SELECT symbol, exchange, name, figi, currency, resolved_by FROM instruments "
+            "ORDER BY id"
+        ).fetchall()
+        dump = "\n".join(conn.iterdump())
+    finally:
+        conn.close()
+    # Stored as the owner named them, nothing of Massive's.
+    assert rows == [
+        ("EXMP", "XNAS", None, None, None, "caller"),
+        ("EXMW", "XNAS", None, None, None, "caller"),
+    ]
+    for trace in (EXMP_NAME, EXMP_FIGI, repr(EXMP_CLOSE), "massive"):
+        assert trace not in dump

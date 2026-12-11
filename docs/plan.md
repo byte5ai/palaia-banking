@@ -89,7 +89,8 @@ g) Where the terms leave a point open, the restrictive reading applies: no
   personal, non-commercial purposes; a tool "that processes Information only on
   your behalf … is not anyone else", but it "may not use the Information for
   its own purposes"; no training of AI models; storing allowed, delete within
-  30 days after the licence ends; keep trademarks in the data. Adapter
+  30 days after the licence ends, which the add-on cannot see, so it stores
+  nothing from Massive (3g); keep trademarks in the data. Adapter
   `massive`: search, previous close and daily history from the free Stocks
   Basic endpoints (docs/providers/massive.md).
 - **Financial Modeling Prep** (key) [checked 2026-12-11, terms of 2026-11-17

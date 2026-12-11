@@ -420,6 +420,9 @@ class Eodhd(Adapter):
                 interval=request.interval,
                 currency=currency,
                 unit=unit,
+                # /eod and /intraday OHLC are raw, as traded; only
+                # adjusted_close is adjusted (EODHD's documentation).
+                basis="as_traded",
                 bars=bars,
             ),
             warnings=warnings,
