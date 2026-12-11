@@ -7,15 +7,19 @@ source.
 
 ## 1. Goal
 
-The owner's AI apps get one finance add-on in palaia with three parts:
+The owner's AI apps get one finance add-on in palaia with three parts. The
+tools are used exclusively by an AI: palaia is an MCP tool hub, and the
+add-on is no finance application for people. Everything a person would do in
+such an application (reading a file, building an export, showing a table) is
+the AI's job with the structured results of the tools.
 
 - **Market data:** prices, price history and indicators for any security or
   crypto asset, not only the owner's holdings, so an agent can research and
   recommend.
 - **Portfolio and watchlists:** stored in palaia. Every connected AI app
-  (Claude, ChatGPT, …) sees the same data, and the owner maintains it once.
+  (Claude, ChatGPT, …) sees and maintains the same data.
 - **Bank access:** read-only access to German bank accounts and securities
-  depots over FinTS (issue #20).
+  depots over FinTS (issue #35).
 
 The add-on is open source (MIT) and published by byte5. It must not contain
 any of the usual traps that lead to a cease-and-desist letter.
@@ -46,7 +50,7 @@ b) The terms are checked, especially for clauses on AI and machine use,
    add-on's documentation.
 c) The adapter respects rate limits and passes required notices on in every
    result (for example "Powered by CoinGecko", the ECB as source, the delay).
-d) On activation, palaia shows the plan's limits, for example "Personal use:
+d) The description of each service's setting states the plan's limits, for example "Personal use:
    only for you, not for business purposes, do not share the key", and an
    estimate of what the quota covers. Example: EODHD's free access (20 calls
    a day) is not enough for a portfolio of a few dozen positions with
@@ -231,7 +235,7 @@ Firecrawl or Playwright.
   confirmation ID) and an optional "provisional" flag.
 - A delivery in may have no price, for holdings whose cost is unknown (for
   example delivered years ago without a confirmation). The lots it opens have
-  an unknown cost; the position's cost and gain/loss are shown as "unknown",
+  an unknown cost; the position's cost and gain/loss are returned as "unknown",
   and totals that include them are marked incomplete (section 7). Adding the
   cost later is an edit of that transaction.
 - Provisional transactions: known from a conversation, confirmation still
@@ -275,8 +279,8 @@ Firecrawl or Playwright.
   price per depot position from the bank's holdings (section 8).
 - Required fields: instrument, price, currency (unit as in section 7), source
   (free text), timestamp of the price.
-- Display: clearly marked "supplied, not from a price service", with source
-  and age. A supplied price older than an adjustable age (default 3 trading
+- Results mark such a price as "supplied, not from a price service", with
+  source and age. A supplied price older than an adjustable age (default 3 trading
   days) is flagged as stale; totals that include it are marked incomplete.
 - Precedence: a price from an active service always wins. A supplied price
   counts only while no service has one.
@@ -287,9 +291,8 @@ Firecrawl or Playwright.
 
 - Any number, named. Each entry: instrument, note, optional target or stop
   price.
-- Export: per entry the symbols of the active services and the ISIN, as CSV
-  and as a text list in TradingView's EXCHANGE:SYMBOL format. Whether
-  TradingView imports that list as is: [unchecked].
+- Each entry carries the symbols of the active services and the ISIN, so the
+  AI can build any export itself; the add-on has no export tool.
 - Price alerts through palaia's notifications: later stage.
 
 ### 6.6 Common
@@ -297,13 +300,19 @@ Firecrawl or Playwright.
 - Instruments are resolved once (ISIN/WKN/ticker/name via OpenFIGI and the
   services' search) and stored with the entry, so every agent means the same
   security.
-- Import and export as CSV in a documented format. Import profiles for
-  specific banks come later.
+- No CSV import or export: the AI reads files itself and books them with
+  `portfolio_add_transactions` (several transactions in one call, each
+  checked like a single booking; duplicates by external reference are refused
+  per item), and builds exports from the tools' results.
 - Storage: in the add-on's data area on the palaia host, separated per owner,
   included in palaia's backup. No data leaves the host except price requests
   for the stored instruments and the FinTS requests to the owner's banks.
-- Use: through the tools and a simple view in the palaia dashboard
-  (portfolios, positions, closed positions, watchlists, editing, CSV).
+- Use: only through the tools. palaia is an MCP hub; its web interface is
+  for administration, so the add-on has no view of its own there.
+  A visual view, if wanted, is built by the owner's AI client from the tool
+  results (for example as an artifact); that is outside palaia's and the
+  add-on's scope. The tools therefore return complete structured data, not
+  pre-formatted text.
 
 ## 7. Units and plausibility
 
@@ -314,7 +323,7 @@ Firecrawl or Playwright.
   pence is recognised as GBX by a rule per service and exchange, and that rule
   is tested per adapter.
 - The portfolio converts all values into its base currency (ECB reference
-  rates) and shows price, unit and exchange rate per position.
+  rates) and returns price, unit and exchange rate per position.
 - Plausibility: every valuation is checked against a reference value of the
   same instrument, in this order:
   1. the previous close from the same service, when the service delivers it;
@@ -390,7 +399,7 @@ reading where there was a choice:
 
 ## 8. Bank access over FinTS
 
-The research behind this section is in issue #20 (web research, not tested
+The research behind this section is in issue #35 (web research, not tested
 live).
 
 - **Scope:** balances, account transactions, depot holdings and, where the
@@ -403,10 +412,11 @@ live).
   encrypts that store, but its key sits in the same palaia home, so it
   protects a lost backup, not a compromised server; no tool ever returns a
   stored value. The PIN never appears in logs, tool results or error
-  messages (tested). Whoever does not want to store it enters it per fetch
-  and gives up unattended runs. A short, factual note in the setting's
-  help text and on the first bank setup, as other personal banking tools
-  give it: the PIN is stored on the owner's server so that fetches can run
+  messages (tested). There is no way to pass the PIN with a tool call: the
+  tools are used by an AI, so a PIN given there would pass through the AI
+  provider. Without a stored PIN the bank tools say that the setting is
+  missing. A short, factual note in the setting's help text and in the result
+  of the first bank tool call, as other personal banking tools give it: the PIN is stored on the owner's server so that fetches can run
   unattended; the add-on can only read, never pay. The note also says that
   palaia's encryption key lies next to the data, since banks' conditions
   forbid storing the PIN "unsecured" electronically.
@@ -420,7 +430,7 @@ live).
 - **Untrusted content:** booking texts are free text written by third
   parties; the `network` permission framing from byte5ai/palaia#802 applies.
 - **Bank quirks:** every bank server behaves a little differently (example
-  from issue #20: one asks for several TANs beyond a 90-day range and reports
+  from issue #35: one asks for several TANs beyond a 90-day range and reports
   zero values). Handling these across all German banks is the largest part
   of the work, which is why the library choice below rests on proven bank
   coverage.
@@ -442,7 +452,7 @@ live).
   registrierung@hbci-zka.de (SIZ GmbH on behalf of Deutsche Kreditwirtschaft);
   the number usually arrives within 10–15 working days (fints.org,
   2026-12-10). Filed on 2026-12-10; **the 25-character number arrived on
-  2026-12-11** and is kept outside this repository (issue #20). Conditions
+  2026-12-11** and is kept outside this repository (issue #35). Conditions
   from SIZ's answer:
   - it goes, in full, only into the field "Produktbezeichnung" of segment
     HKVVB;
@@ -547,7 +557,7 @@ least because it holds the owner's memory with sensitive content.
   it, found only by users at those banks. The cost of hbci4java is a Java
   runtime in the container and a small bridge between the Python MCP server
   and a Java process; that bridge is our own code and fully testable without
-  a bank. Comparison in issue #20.
+  a bank. Comparison in issue #35.
 - **Testing:** there is no public FinTS test server; anyone testing needs an
   account at a German bank (GnuCash wiki, "FinTS Test Server"). So:
   - CI tests everything that is ours without a bank: the bridge, mapping
@@ -611,8 +621,8 @@ service, without a live call; the unit rules from section 7 are covered there.
 | Group | Tools |
 |---|---|
 | Market data | `coverage`, `search_instrument`, `quote`, `history`, `indicators` (SMA, EMA, RSI, MACD, Bollinger, ATR … computed from the fetched history; own implementation of the standard formulas, nothing taken from TradingView/Pine), `fx_convert`, `crypto_quote`, `crypto_history`, `crypto_portfolio` (CoinTracking) |
-| Portfolio | `portfolio_list`, `portfolio_closed`, `portfolio_holdings_history`, `portfolio_add_transaction`, `portfolio_edit_transaction`, `portfolio_delete_transaction`, `portfolio_transactions` (filter includes provisional ones), `portfolio_corporate_action`, `portfolio_confirm_price`, `portfolio_link_cointracking`, `portfolio_import_csv`, `portfolio_export_csv`, `price_supply` |
-| Watchlists | `watchlist_list`, `watchlist_add`, `watchlist_remove`, `watchlist_edit`, `watchlist_export` |
+| Portfolio | `portfolio_list`, `portfolio_closed`, `portfolio_holdings_history`, `portfolio_add_transaction`, `portfolio_add_transactions`, `portfolio_edit_transaction`, `portfolio_delete_transaction`, `portfolio_transactions` (filter includes provisional ones), `portfolio_corporate_action`, `portfolio_confirm_price`, `portfolio_link_cointracking`, `price_supply` |
+| Watchlists | `watchlist_list`, `watchlist_add`, `watchlist_remove`, `watchlist_edit` |
 | Bank | `bank_accounts`, `bank_transactions`, `bank_depot_holdings`, `bank_depot_transactions`, `bank_continue` (after approval in the bank's app), `bank_sync_proposals` (differences to the portfolio) |
 
 - Tool groups can be switched off one by one in the settings. Together with
@@ -644,12 +654,11 @@ service, without a live call; the unit rules from section 7 are covered there.
    check, unit normalisation (section 7) and the activation notices (3d).
    Adapters in this delivery: all [checked] ones that meet the admission
    rules; the others once their terms are checked.
-2. **Portfolio, supplied prices and watchlists:** sections 6 and 7 complete,
-   dashboard view.
+2. **Portfolio, supplied prices and watchlists:** sections 6 and 7 complete.
 3. **Bank access:** section 8. Depends on the product registration, which is
    filed at the start because of its lead time. Ships with terms of use in
    the repo (8, "Terms of use").
-4. **Later:** price alerts, import profiles per bank, further services
+4. **Later:** price alerts, further services
    (Interactive Brokers, exchange files if cleared).
 
 ## 11. Open questions
