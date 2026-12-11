@@ -397,6 +397,25 @@ reading where there was a choice:
   instrument.
 - **Tool groups:** boolean settings `market_data_tools` and
   `portfolio_tools`; the later groups get their own.
+- **Watchlists (6.5):** tools beyond 9.4: `watchlist_create` and
+  `watchlist_delete` (refuses a watchlist with entries unless
+  `delete_entries` is set). `watchlist_edit` renames a watchlist by its ID
+  or changes an entry by its ID, never both in one call; `watchlist_add` adds
+  an entry, `watchlist_remove` deletes one by its ID. An instrument is on a
+  watchlist at most once; adding it again adds nothing and returns the
+  entry. Target and stop price share one currency (minor units as in
+  section 7), required when either is set. `watchlist_list` asks for prices
+  only when told to; the target counts as reached at or above it, the stop
+  at or below it, compared in the price's currency at the latest rate; a
+  price the plausibility check flags reaches neither, and a watchlist never
+  stores a price, not even the last valuation price. A security's symbol
+  per active service is asked once, when the instrument first lands on a
+  watchlist (the resolving service's symbol is kept on resolution for every
+  instrument), and stored unless the service forbids storing; a service
+  activated later is named as missing until `watchlist_edit` with
+  `resolve_symbols` asks it. A coin is asked for by its symbol at every
+  service. Setting `watchlist_tools`; watchlists use the portfolio's
+  database and stay available with `portfolio_tools` switched off.
 
 ## 8. Bank access over FinTS
 

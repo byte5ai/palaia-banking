@@ -1,7 +1,7 @@
 {
   "id": "palaia.finance",
   "name": "Finance",
-  "one_liner": "Prices, history and indicators for stocks, ETFs, currencies and crypto, from market data services you choose, and your portfolio kept in palaia, for all your AI apps.",
+  "one_liner": "Prices, history and indicators for stocks, ETFs, currencies and crypto, from market data services you choose, and your portfolio and watchlists kept in palaia, for all your AI apps.",
   "kind": "container",
   "source": {
     "type": "image",
@@ -34,6 +34,12 @@
         "default": true,
         "title": "Portfolio tools",
         "description": "Offer the portfolio tools (portfolio_*, price_supply) to your AI apps. The portfolio is stored in the add-on's data volume on your palaia host and kept when this is switched off."
+      },
+      "watchlist_tools": {
+        "type": "boolean",
+        "default": true,
+        "title": "Watchlist tools",
+        "description": "Offer the watchlist tools (watchlist_*) to your AI apps. Watchlists are stored in the add-on's data volume on your palaia host and kept when this is switched off."
       },
       "supplied_price_max_age": {
         "type": "number",

@@ -25,7 +25,7 @@ from .models import (
     QuoteRequest,
     SearchRequest,
 )
-from .portfolio import PortfolioService
+from .portfolio import PortfolioService, WatchlistService
 from .router import Router
 from .settings import Settings, load
 
@@ -45,8 +45,11 @@ class FinanceApp:
     settings: Settings
     router: Router
     adapters: dict[str, type[Adapter]]
-    #: The portfolio tools; None when the owner switched the group off.
+    #: The portfolio data; None when the owner switched off both the
+    #: portfolio and the watchlist tools.
     portfolio: PortfolioService | None = None
+    #: The watchlist tools; None when the owner switched the group off.
+    watchlists: WatchlistService | None = None
 
     # ------------------------------------------------------------------ tools
 
@@ -226,5 +229,17 @@ def build(
     for problem in settings.problems:
         warnings.append(Warning_(code="settings", message=problem))
     router = Router(active, inactive, warnings)
-    portfolio = PortfolioService(settings, router) if "portfolio" in settings.tool_groups else None
-    return FinanceApp(settings=settings, router=router, adapters=adapters, portfolio=portfolio)
+    # Watchlists keep their instruments in the portfolio's database, so
+    # they need its service even with the portfolio tools switched off.
+    groups = settings.tool_groups
+    portfolio = PortfolioService(settings, router) if {"portfolio", "watchlists"} & groups else None
+    watchlists = (
+        WatchlistService(portfolio) if portfolio is not None and "watchlists" in groups else None
+    )
+    return FinanceApp(
+        settings=settings,
+        router=router,
+        adapters=adapters,
+        portfolio=portfolio,
+        watchlists=watchlists,
+    )

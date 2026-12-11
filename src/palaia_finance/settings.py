@@ -23,7 +23,11 @@ DEFAULT_SERVICES = ("frankfurter", "openfigi", "kraken", "coinmarketcap")
 
 #: Tool groups (plan 9.4) this version ships, with the setting that switches
 #: each on or off.
-TOOL_GROUPS = {"market_data": "MARKET_DATA_TOOLS", "portfolio": "PORTFOLIO_TOOLS"}
+TOOL_GROUPS = {
+    "market_data": "MARKET_DATA_TOOLS",
+    "portfolio": "PORTFOLIO_TOOLS",
+    "watchlists": "WATCHLIST_TOOLS",
+}
 
 #: Jump thresholds of the plausibility check (plan section 7), in percent: a
 #: bare number is the default for every instrument type, "<type> <percent>"
@@ -48,6 +52,7 @@ PLAIN_SETTINGS: dict[str, PlainSetting] = {
     "SERVICES": PlainSetting("string", ", ".join(DEFAULT_SERVICES)),
     "MARKET_DATA_TOOLS": PlainSetting("boolean", True),
     "PORTFOLIO_TOOLS": PlainSetting("boolean", True),
+    "WATCHLIST_TOOLS": PlainSetting("boolean", True),
     "SUPPLIED_PRICE_MAX_AGE": PlainSetting("number", 3),
     "PROVISIONAL_MATCH_DAYS": PlainSetting("number", 10),
     "JUMP_THRESHOLDS": PlainSetting("string", DEFAULT_THRESHOLDS),

@@ -7,6 +7,7 @@ import pytest
 from mcp import Client
 
 from palaia_finance.app import build
+from palaia_finance.portfolio import watchlist_tools
 from palaia_finance.portfolio.tools import READ_TOOLS, WRITE_TOOLS
 from palaia_finance.server import create_server
 
@@ -23,6 +24,9 @@ MARKET_TOOLS = {
 }
 PORTFOLIO_READ = set(READ_TOOLS)
 PORTFOLIO_WRITE = set(WRITE_TOOLS)
+WATCHLIST_READ = set(watchlist_tools.READ_TOOLS)
+WATCHLIST_WRITE = set(watchlist_tools.WRITE_TOOLS)
+WATCHLIST = WATCHLIST_READ | WATCHLIST_WRITE
 
 
 def _server(env=None):
@@ -30,24 +34,39 @@ def _server(env=None):
 
 
 @pytest.mark.anyio
-async def test_lists_market_data_and_portfolio_tools_with_their_annotations():
+async def test_lists_market_data_portfolio_and_watchlist_tools_with_their_annotations():
     async with Client(_server()) as client:
         tools = {t.name: t for t in (await client.list_tools()).tools}
-    assert set(tools) == MARKET_TOOLS | PORTFOLIO_READ | PORTFOLIO_WRITE
-    for name in MARKET_TOOLS | PORTFOLIO_READ:
+    assert set(tools) == MARKET_TOOLS | PORTFOLIO_READ | PORTFOLIO_WRITE | WATCHLIST
+    assert WATCHLIST == {
+        "watchlist_list",
+        "watchlist_create",
+        "watchlist_delete",
+        "watchlist_add",
+        "watchlist_edit",
+        "watchlist_remove",
+    }
+    for name in MARKET_TOOLS | PORTFOLIO_READ | WATCHLIST_READ:
         assert tools[name].annotations.read_only_hint, name
-    for name in PORTFOLIO_WRITE:
+    for name in PORTFOLIO_WRITE | WATCHLIST_WRITE:
         assert not tools[name].annotations.read_only_hint, name
     destructive = {n for n, t in tools.items() if t.annotations.destructive_hint}
-    assert destructive == {"portfolio_delete", "portfolio_delete_transaction"}
+    assert destructive == {
+        "portfolio_delete",
+        "portfolio_delete_transaction",
+        "watchlist_delete",
+        "watchlist_remove",
+    }
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     ("settings", "expected"),
     [
-        ({"PORTFOLIO_TOOLS": "False"}, MARKET_TOOLS),
-        ({"MARKET_DATA_TOOLS": "false"}, PORTFOLIO_READ | PORTFOLIO_WRITE),
+        ({"PORTFOLIO_TOOLS": "False"}, MARKET_TOOLS | WATCHLIST),
+        ({"WATCHLIST_TOOLS": "off"}, MARKET_TOOLS | PORTFOLIO_READ | PORTFOLIO_WRITE),
+        ({"MARKET_DATA_TOOLS": "false"}, PORTFOLIO_READ | PORTFOLIO_WRITE | WATCHLIST),
+        ({"PORTFOLIO_TOOLS": "False", "WATCHLIST_TOOLS": "False"}, MARKET_TOOLS),
     ],
 )
 async def test_tool_groups_are_switched_off_in_the_settings(settings, expected):

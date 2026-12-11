@@ -3,10 +3,10 @@
 A [palaia](https://github.com/byte5ai/palaia) add-on for your AI's finances.
 It brings market data (prices, history and indicators for stocks, ETFs,
 currencies and crypto, from market data services you activate yourself) and
-your portfolio, kept in palaia, for every AI app connected to palaia. The
-tools are made for your AI: they answer with complete structured data, not
-with text for people. Watchlists and read-only bank access follow; the plan
-is in [docs/plan.md](docs/plan.md).
+your portfolio and watchlists, kept in palaia, for every AI app connected to
+palaia. The tools are made for your AI: they answer with complete structured
+data, not with text for people. Read-only bank access follows; the plan is in
+[docs/plan.md](docs/plan.md).
 
 ## Market data tools
 
@@ -64,6 +64,28 @@ How the portfolio works:
 
 The portfolio is stored in `/data/portfolio.sqlite3`, the add-on's volume.
 
+## Watchlist tools
+
+| Tool | What it does |
+|---|---|
+| `watchlist_create`, `watchlist_delete` | Create a named watchlist; delete one by ID (with its entries only when asked) |
+| `watchlist_add` | Add an instrument with a note and an optional target and stop price |
+| `watchlist_edit` | Rename a watchlist, or change an entry's note, target, stop or currency; ask the active services for missing symbols |
+| `watchlist_remove` | Remove an entry by ID |
+| `watchlist_list` | Watchlists with their entries; optionally the current price, its plausibility, and whether the target or stop is reached |
+
+How the watchlists work:
+
+- An instrument is resolved once and stored, as for the portfolio. Each
+  entry carries its ISIN and the symbol each active service uses for it,
+  asked once when the instrument first lands on a watchlist, so your AI can
+  build any export itself.
+- Target and stop price carry their currency and unit (GBX for pence) and
+  are compared with the current price after conversion: the target is
+  reached at or above it, the stop at or below it. A price the plausibility
+  check flags reaches neither.
+- Prices are fetched per call and never stored by a watchlist.
+
 Every answer has the same shape: `data` (the result), `provider` (the
 service that answered), `warnings` (each with a `code`, for example
 `assumption`, `quota`, `not_covered`, `credentials_missing`, `row_dropped`),
@@ -73,8 +95,8 @@ Prices carry their currency and unit; London prices in pence say so.
 
 ## Services and settings
 
-Settings besides the services: `market_data_tools` and `portfolio_tools`
-switch each tool group on or off; `supplied_price_max_age` (trading days,
+Settings besides the services: `market_data_tools`, `portfolio_tools` and
+`watchlist_tools` switch each tool group on or off; `supplied_price_max_age` (trading days,
 default 3), `provisional_match_days` (default 10) and `jump_thresholds`
 (percent per instrument type, default `50, warrant 150, certificate 150`)
 tune the portfolio.
