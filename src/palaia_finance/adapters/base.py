@@ -13,7 +13,7 @@ runs in three steps, three methods named after the tool:
    build the standard model. A row that fails is dropped and reported as a
    warning, never taken over silently.
 
-Tests drive step 3 with recorded responses and step 2 against a mocked
+Tests drive step 3 with fixture responses in the documented shape and step 2 against a mocked
 transport, so no test calls a live service.
 """
 

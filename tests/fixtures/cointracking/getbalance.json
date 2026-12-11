@@ -1,0 +1,37 @@
+{
+ "success": 1,
+ "method": "getBalance",
+ "account_currency": "EUR",
+ "details": {
+  "BTC": {
+   "amount": "1.50000000",
+   "coin": "BTC",
+   "value_fiat": "60000.00000000",
+   "value_btc": "1.50000000",
+   "price_fiat": "40000.00000000",
+   "price_btc": "1.00000000",
+   "change1h": "0.10",
+   "change24h": "-1.50",
+   "change7d": "2.00",
+   "change30d": "-10.00"
+  },
+  "ETC": {
+   "amount": "30.00000000",
+   "coin": "ETC",
+   "value_fiat": "600.00000000",
+   "value_btc": "0.01500000",
+   "price_fiat": "20.00000000",
+   "price_btc": "0.00050000",
+   "change1h": "0.50",
+   "change24h": "1.00",
+   "change7d": "-2.00",
+   "change30d": "-20.00"
+  }
+ },
+ "summary": {
+  "value_fiat": "60600.00",
+  "value_btc": "1.51500000",
+  "profit_fiat": "15000.00",
+  "profit_btc": "0.37500000"
+ }
+}

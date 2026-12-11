@@ -1,0 +1,10 @@
+{
+ "status": {
+  "timestamp": "2026-01-15T10:01:10.000Z",
+  "error_code": 1001,
+  "error_message": "This API Key is invalid.",
+  "elapsed": 2,
+  "credit_count": 0,
+  "notice": null
+ }
+}

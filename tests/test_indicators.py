@@ -1,5 +1,6 @@
-"""Indicators against published reference values (StockCharts ChartSchool
-example spreadsheets) and hand-derived series."""
+"""Indicators against reference values on made-up price series (worked out by
+the independent generator fixtures/indicators/make_reference.py from the
+textbook definitions) and hand-derived series."""
 
 from __future__ import annotations
 
@@ -11,7 +12,7 @@ import pytest
 
 from palaia_finance import indicators as ind
 
-REF = json.loads((Path(__file__).parent / "fixtures/indicators/stockcharts.json").read_text())
+REF = json.loads((Path(__file__).parent / "fixtures/indicators/reference.json").read_text())
 
 
 def _bars(closes, highs=None, lows=None):
@@ -40,26 +41,26 @@ def _values(points, key):
     return [p.values[key] for p in points]
 
 
-def test_rsi_matches_stockcharts():
+def test_rsi_matches_reference():
     ref = REF["rsi14"]
     pts = ind.compute("rsi", ind.resolve_params("rsi", {}), _bars(ref["close"]))
     _assert_series(_values(pts, "rsi"), ref["rsi"])
 
 
-def test_sma_and_ema_match_stockcharts():
+def test_sma_and_ema_match_reference():
     ref = REF["ma10"]
     bars = _bars(ref["close"])
     _assert_series(_values(ind.compute("sma", {"period": 10}, bars), "sma"), ref["sma"])
     _assert_series(_values(ind.compute("ema", {"period": 10}, bars), "ema"), ref["ema"])
 
 
-def test_atr_matches_stockcharts():
+def test_atr_matches_reference():
     ref = REF["atr14"]
     pts = ind.compute("atr", {"period": 14}, _bars(ref["close"], ref["high"], ref["low"]))
     _assert_series(_values(pts, "atr"), ref["atr"])
 
 
-def test_bollinger_matches_stockcharts():
+def test_bollinger_matches_reference():
     ref = REF["bb20_2"]
     pts = ind.compute("bollinger", {"period": 20, "stddev": 2}, _bars(ref["close"]))
     for key in ("middle", "upper", "lower"):

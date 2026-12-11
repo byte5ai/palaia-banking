@@ -1,9 +1,9 @@
 """CoinTracking.
 
-The error answers were recorded live on 2026-12-10. The success answers are
-the examples from CoinTracking's API documentation as JSON; the balance example
-carries numbers as strings and the gains example as numbers, so both forms are
-covered (a real account's answer was not available).
+The two error bodies are the API's short, documented error answers. The
+success answers are made up in the documented shape (see
+tests/fixtures/README.md); the balance answer carries numbers as strings and
+the gains answer as numbers, so both forms are covered.
 """
 
 from __future__ import annotations
@@ -30,46 +30,46 @@ def _adapter(env=ENV):
 
 def test_balances():
     res = _adapter().crypto_portfolio_transform(
-        fixture("cointracking/getbalance_docs_example.json"), CryptoPortfolioRequest()
+        fixture("cointracking/getbalance.json"), CryptoPortfolioRequest()
     )
     p = res.data
-    assert (p.view, p.value_currency, p.total_value) == ("balances", "EUR", 120114.45)
-    assert p.extras["cointracking_profit"] == 107132.08
+    assert (p.view, p.value_currency, p.total_value) == ("balances", "EUR", 60600.0)
+    assert p.extras["cointracking_profit"] == 15000.0
     btc = p.holdings[0]
     assert (btc.coin, btc.amount, btc.value, btc.value_currency) == (
         "BTC",
-        1.18522859,
-        3625.69722281,
+        1.5,
+        60000.0,
         "EUR",
     )
-    assert btc.extras["cointracking_price"] == 3059.07
-    assert btc.extras["cointracking_change_24h_pct"] == -0.61
+    assert btc.extras["cointracking_price"] == 40000.0
+    assert btc.extras["cointracking_change_24h_pct"] == -1.5
     assert res.warnings == []
 
 
 def test_gains():
     res = _adapter().crypto_portfolio_transform(
-        fixture("cointracking/getgains_docs_example.json"), CryptoPortfolioRequest(view="gains")
+        fixture("cointracking/getgains.json"), CryptoPortfolioRequest(view="gains")
     )
     p = res.data
     assert p.view == "gains"
-    assert p.total_value == pytest.approx(5892.36 + 712849.45)
-    assert p.extras["cointracking_total_unrealized"] == pytest.approx(1810.81 + 691867.78)
+    assert p.total_value == pytest.approx(60000.0 + 20000.0)
+    assert p.extras["cointracking_total_unrealized"] == pytest.approx(15000.0 + 5000.0)
     eth = p.holdings[1]
-    assert (eth.coin, eth.amount, eth.value) == ("ETH", 215.44959198, 712849.45)
-    assert eth.extras["cointracking_cost"] == 20981.67
-    assert eth.extras["cointracking_realized"] == 178638.97
+    assert (eth.coin, eth.amount, eth.value) == ("ETH", 10.0, 20000.0)
+    assert eth.extras["cointracking_cost"] == 15000.0
+    assert eth.extras["cointracking_realized"] == 2500.0
 
 
 def test_malformed_row_is_dropped_with_warning():
-    raw = fixture("cointracking/getbalance_docs_example.json")
+    raw = fixture("cointracking/getbalance.json")
     raw["details"]["XXX"] = {"coin": "XXX", "amount": "n/a"}
     res = _adapter().crypto_portfolio_transform(raw, CryptoPortfolioRequest())
     assert [h.coin for h in res.data.holdings] == ["BTC", "ETC"]
     assert res.warnings[0].code == "row_dropped"
 
 
-def test_errors_from_the_live_api():
+def test_error_answers():
     with pytest.raises(AdapterError, match="Sign is not correct.*add-on's settings"):
         _raise_errors("CoinTracking", fixture("cointracking/sign_incorrect.json"))
     with pytest.raises(AdapterError, match="API Key not set"):
@@ -85,7 +85,7 @@ def test_both_credentials_are_required():
 @respx.mock
 async def test_request_is_signed_over_the_exact_body_and_cached():
     route = respx.post(URL).mock(
-        return_value=httpx.Response(200, json=fixture("cointracking/getgains_docs_example.json"))
+        return_value=httpx.Response(200, json=fixture("cointracking/getgains.json"))
     )
     a = _adapter()
     res = await a.run("crypto_portfolio", CryptoPortfolioRequest(view="gains"))
@@ -112,7 +112,7 @@ def test_nonce_strictly_increases():
 @respx.mock
 async def test_twenty_calls_per_hour_then_quota():
     respx.post(URL).mock(
-        return_value=httpx.Response(200, json=fixture("cointracking/getbalance_docs_example.json"))
+        return_value=httpx.Response(200, json=fixture("cointracking/getbalance.json"))
     )
     a = CoinTracking(ENV, httpx.AsyncClient(), cache=None)
     a.cache = None

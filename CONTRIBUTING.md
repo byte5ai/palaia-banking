@@ -17,7 +17,7 @@ Needs [uv](https://docs.astral.sh/uv/); it brings Python 3.13 if missing.
 git clone https://github.com/byte5ai/palaia-finance.git
 cd palaia-finance
 script/setup                     # locked dependencies and the git hooks in .hooks/
-uv run pytest -q                 # tests, against recorded answers; no network
+uv run pytest -q                 # tests, against fixture answers; no network
 uv run ruff check . && uv run ruff format --check .
 uv run script/check-catalog-entry
 ```
@@ -30,7 +30,7 @@ The image builds and is smoke-tested in CI (`ci.yml`, required check
 
 One pull request per service: the adapter in `src/palaia_finance/adapters/`
 (the steps `<tool>_params`, `<tool>_fetch`, `<tool>_transform` per tool), its
-tests against answers recorded from the real API (`tests/fixtures/`), its
+tests against made-up answers in the real API's documented shape (`tests/fixtures/`, see the README there; never recorded provider responses), its
 terms check in `docs/providers/` (admission rules in section 3 of the plan),
 and its settings in `catalog-entry.json`.
 

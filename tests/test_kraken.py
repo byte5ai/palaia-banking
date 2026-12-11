@@ -1,4 +1,4 @@
-"""Kraken public data, against recorded responses (2026-12-10)."""
+"""Kraken public data, against made-up responses in the documented shape."""
 
 from __future__ import annotations
 
@@ -24,12 +24,12 @@ def test_quote_maps_last_trade_and_24h_volume():
     )
     q = res.data
     assert (q.coin, q.vs_currency, q.provider_symbol) == ("BTC", "EUR", "BTC/EUR")
-    assert q.price == 44369.7
-    assert q.volume_24h == pytest.approx(1557.15640333)
+    assert q.price == 40005.0
+    assert q.volume_24h == pytest.approx(1500.0)
     assert q.change_24h_pct is None  # Kraken has no 24 h reference price
-    assert q.extras["kraken_open_today_utc"] == 46303.5
+    assert q.extras["kraken_open_today_utc"] == 41000.0
     assert q.extras["kraken_change_since_utc_midnight_pct"] == pytest.approx(
-        (44369.7 / 46303.5 - 1) * 100
+        (40005.0 / 41000.0 - 1) * 100
     )
 
 
@@ -46,9 +46,9 @@ def test_history_daily_bars():
     bars = res.data.bars
     assert len(bars) == 721
     first = bars[0]
-    assert first.time == datetime(2024, 12, 20, tzinfo=UTC)
-    assert (first.open, first.high, first.low, first.close) == (94041.4, 94534.9, 88593.7, 93844.0)
-    assert first.volume == pytest.approx(1657.75899874)
+    assert first.time == datetime(2024, 12, 21, tzinfo=UTC)
+    assert (first.open, first.high, first.low, first.close) == (40000.0, 40800.0, 39200.0, 40400.0)
+    assert first.volume == pytest.approx(1000.0)
     assert res.extras["kraken_last_bar_still_open"] is True
     assert res.warnings == []
 
@@ -57,7 +57,7 @@ def test_history_older_than_720_bars_warns():
     req = CryptoHistoryRequest(coin="BTC", vs_currency="EUR", start=date(2020, 1, 1))
     res = _adapter().crypto_history_transform(fixture("kraken/ohlc_btceur_1d.json"), req)
     assert res.warnings[0].code == "history_limit"
-    assert "starts on 2024-12-20" in res.warnings[0].message
+    assert "starts on 2024-12-21" in res.warnings[0].message
 
 
 def test_history_end_filters_bars():
@@ -90,7 +90,7 @@ async def test_fetch_uses_display_names():
         return_value=httpx.Response(200, json=fixture("kraken/ticker_btceur.json"))
     )
     res = await _adapter().run("crypto_quote", CryptoQuoteRequest(coin="BTC", vs_currency="EUR"))
-    assert res.data.price == 44369.7
+    assert res.data.price == 40005.0
     params = route.calls[0].request.url.params
     assert params["pair"] == "BTCEUR" and params["assetVersion"] == "1"
 

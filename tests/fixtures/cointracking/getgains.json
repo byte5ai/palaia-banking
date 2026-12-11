@@ -1,0 +1,29 @@
+{
+ "success": 1,
+ "method": "getGains",
+ "display_currency": "EUR",
+ "gains": {
+  "BTC": {
+   "coin": "BTC",
+   "amount": 1.5,
+   "cost_per_unit": 30000.0,
+   "current_price": 40000.0,
+   "change_percent": 33.33,
+   "cost": 45000.0,
+   "current_value": 60000.0,
+   "unrealized": 15000.0,
+   "realized": 5000.0
+  },
+  "ETH": {
+   "coin": "ETH",
+   "amount": 10.0,
+   "cost_per_unit": 1500.0,
+   "current_price": 2000.0,
+   "change_percent": 33.33,
+   "cost": 15000.0,
+   "current_value": 20000.0,
+   "unrealized": 5000.0,
+   "realized": 2500.0
+  }
+ }
+}
