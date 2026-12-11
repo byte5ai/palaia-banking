@@ -319,8 +319,12 @@ live).
     may no longer use FinTS for payment accounts. palaia is software the
     owner runs for their own accounts, not such a service offered to others
     (our reading, not legal advice).
-- **How the number gets into the official image** (proposed, not built
-  yet; how other projects handle it is listed below):
+- **How the number gets into the official image** (decided 2026-12-11, not
+  built yet; how other projects handle it is listed below). The goal is the
+  same as for a closed-source product: nobody uses our number in a fork or
+  their own build without breaking into the image, and we never hand it out
+  openly. Forks and self-builds get their own number and enter it in the
+  palaia configuration:
   - it lives only as a GitHub Actions secret in a protected environment
     `release`, which only the release workflow (tag `v*` on `main`) can read.
     Pull request and fork builds never see it; GitHub masks it in logs;
@@ -374,9 +378,10 @@ not try to.
 | Owner enters another person's bank login in their install | not supported | everyone with access to the install sees that person's data, PIN included; the add-on says so in the setup and docs |
 | Someone runs installs or one install for other people's accounts as a service (business, hosting provider, employer) | no | that is an account information service (§ 1 (34) ZAG), which needs BaFin registration when run commercially (§ 34 ZAG) and may not use FinTS for payment accounts (SIZ's conditions) |
 
-The legal reading in this table is ours, not legal advice. Managed hosting,
-where a provider runs the owner's install but only the owner holds the bank
-login, is an open question (section 11).
+The legal reading in this table is ours, not legal advice. palaia is not
+offered as a hosted service: every install runs in the owner's personal
+environment (their own machine or a server they rent and control), not
+least because it holds the owner's memory with sensitive content.
 - **Library:** hbci4java (most complete, Java, LGPL) or python-fints plus an own
   parser for depot transactions (leaner, Python). Comparison in issue #3.
 
@@ -484,12 +489,6 @@ live call; the unit rules from section 7 are covered there.
   prices from the bank?
 - Bank PIN: storage and display rules.
 - FinTS library: hbci4java or python-fints.
-- Does SIZ accept the build-secret approach in 8 as "not openly visible"?
-  Confirm once with registrierung@hbci-zka.de before the first release with
-  bank access.
-- Managed hosting: does an install that a hosting provider runs for the
-  owner, with the bank login held only by the owner, still count as the
-  owner's own software?
 - Several people in one install (household): leave it unsupported (8.1), or
   does palaia itself get human user accounts later? That is a palaia
   question, not one for this add-on.
