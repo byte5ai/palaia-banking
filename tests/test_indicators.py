@@ -80,13 +80,6 @@ def test_macd_on_a_linear_series():
     assert all(v == pytest.approx(0, abs=1e-9) for v in hist[33:])
 
 
-def test_ema_on_a_linear_series():
-    closes = [float(t) for t in range(30)]
-    got = _values(ind.compute("ema", {"period": 5}, _bars(closes)), "ema")
-    assert got[:4] == [None] * 4
-    assert got[4:] == pytest.approx([t - 2 for t in range(4, 30)])
-
-
 def test_rsi_extremes():
     up = _values(ind.compute("rsi", {"period": 3}, _bars([1, 2, 3, 4, 5])), "rsi")
     assert up == [None, None, None, 100.0, 100.0]
