@@ -15,7 +15,7 @@ The owner's AI apps get one finance add-on in palaia with three parts:
 - **Portfolio and watchlists:** stored in palaia. Every connected AI app
   (Claude, ChatGPT, …) sees the same data, and the owner maintains it once.
 - **Bank access:** read-only access to German bank accounts and securities
-  depots over FinTS (issue #3).
+  depots over FinTS (issue #20).
 
 The add-on is open source (MIT) and published by byte5. It must not contain
 any of the usual traps that lead to a cease-and-desist letter.
@@ -265,7 +265,7 @@ Firecrawl or Playwright.
 
 ## 8. Bank access over FinTS
 
-The research behind this section is in issue #3 (web research, not tested
+The research behind this section is in issue #20 (web research, not tested
 live).
 
 - **Scope:** balances, account transactions, depot holdings and, where the
@@ -273,17 +273,32 @@ live).
   3.0 with PIN/TAN.
 - **Read-only by construction:** the add-on contains no payment segments at
   all, not merely hidden ones.
-- **Bank PIN:** must be stored for unattended runs. It is a higher-value
-  secret than an API key; storage and display rules need a decision.
+- **Bank PIN** (decided 2026-12-11): a `secret` setting in palaia's secret
+  store, like every API key; the add-on keeps no store of its own. palaia
+  encrypts that store, but its key sits in the same palaia home, so it
+  protects a lost backup, not a compromised server; no tool ever returns a
+  stored value. The PIN never appears in logs, tool results or error
+  messages (tested). Whoever does not want to store it enters it per fetch
+  and gives up unattended runs. A short, factual note in the setting's
+  help text and on the first bank setup, as other personal banking tools
+  give it: the PIN is stored on the owner's server so that fetches can run
+  unattended; the add-on can only read, never pay. The note also says that
+  palaia's encryption key lies next to the data, since banks' conditions
+  forbid storing the PIN "unsecured" electronically.
 - **Approval as a tool flow:** a fetch can return "approval needed in the
   bank's app" and offers a way to continue, plus a signal to the owner (same
-  need as byte5ai/palaia-browser#2). DKB needs approval for every login and
-  fetch; Baader uses a 90-day exemption. Unattended daily runs work only for
-  banks with that exemption.
+  need as byte5ai/palaia-browser#2). How often approval is needed differs
+  per bank: some ask on every login and fetch, others grant a 90-day
+  exemption for reading. Unattended daily runs work only at banks with that
+  exemption; the add-on must work at every bank that offers FinTS, not at a
+  chosen few.
 - **Untrusted content:** booking texts are free text written by third
   parties; the `network` permission framing from byte5ai/palaia#802 applies.
-- **Bank quirks:** Baader's server behaves differently (multiple TAN prompts
-  beyond a 90-day range, zero values reported); per-bank adapters are likely.
+- **Bank quirks:** every bank server behaves a little differently (example
+  from issue #20: one asks for several TANs beyond a 90-day range and reports
+  zero values). Handling these across all German banks is the largest part
+  of the work, which is why the library choice below rests on proven bank
+  coverage.
 - **Not available over FinTS:** settlement PDFs for securities trades at most
   banks, and with them tax details.
 - **Into the portfolio:**
@@ -302,7 +317,7 @@ live).
   registrierung@hbci-zka.de (SIZ GmbH on behalf of Deutsche Kreditwirtschaft);
   the number usually arrives within 10–15 working days (fints.org,
   2026-12-10). Filed on 2026-12-10; **the 25-character number arrived on
-  2026-12-11** and is kept outside this repository (issue #3). Conditions
+  2026-12-11** and is kept outside this repository (issue #20). Conditions
   from SIZ's answer:
   - it goes, in full, only into the field "Produktbezeichnung" of segment
     HKVVB;
@@ -334,7 +349,8 @@ live).
     and the image config;
   - it is written into the package in an encoded form, so neither the image
     metadata nor a plain-text search over the files shows it, and it never
-    appears in logs, tool results or error messages (tests check this, as
+    appears in logs, tool results, error messages, diagnostic reports or
+    the FinTS library's own message dumps (HKVVB) (tests check this, as
     they do for API keys);
   - honest limit: the image on ghcr.io is public, and whoever unpacks it and
     reads the code can recover the number. That is the same level of
@@ -353,6 +369,13 @@ live).
   the licence grants no right to it. The terms also point out that running
   it for other people's accounts as a service can be an account information
   service needing BaFin registration (8.1).
+- **If the number is blocked:** Deutsche Kreditwirtschaft can block a
+  misused number. The release workflow then takes a new number from the
+  same secret, and the add-on reports a rejected registration as such, so
+  owners know to update the image.
+- **Product name:** the registration is for "palaia" (category
+  Web-Server); the number ships in the image of this add-on, which is part
+  of palaia. Noted, not asked of SIZ (decision above).
 - **How others handle it** (checked 2026-12-11):
   - python-fints shipped a built-in default number until 3.x. Deutsche
     Kreditwirtschaft asked the maintainers to stop because it "undermines the
@@ -391,8 +414,26 @@ The legal reading in this table is ours, not legal advice. palaia is not
 offered as a hosted service: every install runs in the owner's personal
 environment (their own machine or a server they rent and control), not
 least because it holds the owner's memory with sensitive content.
-- **Library:** hbci4java (most complete, Java, LGPL) or python-fints plus an own
-  parser for depot transactions (leaner, Python). Comparison in issue #3.
+- **Library** (decided 2026-12-11): hbci4java (Java, LGPL; 4.1.17 of
+  2026-09-23, actively maintained). It is the core of Hibiscus and has
+  handled holdings and depot transactions at a wide range of German banks
+  for years. python-fints lacks depot transactions; adding them means a new
+  segment, a parser for the banks' MT536 format and every bank's quirks in
+  it, found only by users at those banks. The cost of hbci4java is a Java
+  runtime in the container and a small bridge between the Python MCP server
+  and a Java process; that bridge is our own code and fully testable without
+  a bank. Comparison in issue #20.
+- **Testing:** there is no public FinTS test server; anyone testing needs an
+  account at a German bank (GnuCash wiki, "FinTS Test Server"). So:
+  - CI tests everything that is ours without a bank: the bridge, mapping
+    into the portfolio (8 above), read-only by construction (no payment
+    segment reachable), secrets kept out of logs, the approval flow; with
+    recorded, anonymised bank responses as fixtures;
+  - bank coverage comes from hbci4java's years of use, not from our tests;
+  - before bank access is released, a beta with owners at different banks
+    who run it against their own accounts and report through a diagnostic
+    report the add-on writes without PIN, account numbers or names. Our own
+    accounts are one data point, not the target.
 
 ## 9. Architecture
 
@@ -497,8 +538,6 @@ service, without a live call; the unit rules from section 7 are covered there.
   LLMs.
 - How are German leveraged products covered permanently, beyond supplied
   prices from the bank?
-- Bank PIN: storage and display rules.
-- FinTS library: hbci4java or python-fints.
 - Several people in one install (household): leave it unsupported (8.1), or
   does palaia itself get human user accounts later? That is a palaia
   question, not one for this add-on.
