@@ -69,14 +69,12 @@ g) Where the terms leave a point open, the restrictive reading applies: no
   The key belongs to one person; business use is not covered. Xetra,
   Frankfurt, Stuttgart, more than 30 years of daily history, own MCP server.
   No derivatives.
-- **Twelve Data** (key) [checked 2026-12-11, terms of 2026-11-28] EU prices
-  from Cboe Europe, ISIN search only as an add-on package, own MCP server.
-  Allowed with conditions: free tier not for commercial purposes, licence for
-  internal use including "computerized systems expressly authorized by
-  Customer"; no AI clause; caching only "beyond permitted timeframes specified
-  in the Documentation" is forbidden, and the documentation names none (it
-  recommends caching); no redistribution, no notice. Restrictive reading:
-  cache only, no permanent price history.
+- **Twelve Data** (key) [checked 2026-12-11, terms of 2026-11-28 and pricing
+  page] Not allowed for this use: the free Basic plan only "for testing,
+  evaluation, or development purposes … cannot be displayed to users … or used
+  in production systems"; Grow and Pro are view-only, data "cannot be
+  programmatically processed, stored, transformed". Only Ultra (from 329 USD a
+  month) allows processing. No adapter.
 - **Alpha Vantage** (key) [checked 2026-12-11, undated terms] Xetra included,
   free 25 calls/day. Allowed: "personal, non-commercial use"; no AI, storage or
   notice clause. Economic indicators additionally fall under the FRED terms.
