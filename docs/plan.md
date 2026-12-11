@@ -333,6 +333,61 @@ Firecrawl or Playwright.
   position without a price are themselves marked incomplete and name the
   affected positions.
 
+### 7.1 Decisions taken while building the portfolio core (delivery 2)
+
+Points sections 6 and 7 leave open, decided within them, the restrictive
+reading where there was a choice:
+
+- **Storage:** one SQLite file `portfolio.sqlite3` in `/data`; the schema
+  version is kept in the file and raised only by appended, numbered
+  migrations.
+- **Tools beyond 9.4:** `portfolio_create`, `portfolio_edit` and
+  `portfolio_delete` (refuses a portfolio with transactions unless
+  `delete_transactions` is set; deleting the linked CoinTracking portfolio
+  unlinks it), and `portfolio_add_transactions` for many bookings in one
+  call, with the same checks per item and one result per item.
+- **Instruments:** an ISIN or a coin identifies an instrument; without an
+  ISIN, symbol and exchange do. Quotes go by ISIN, so every service picks its
+  own listing; an instrument named only by WKN takes the listing of the
+  service that resolved it. A WKN no active service resolves is refused.
+- **Cost and result:** a buy's or priced delivery's cost includes its fees
+  and taxes; a sale's result is the proceeds less the sale's fees, shared by
+  quantity across the closed lots, less their cost. Taxes on a sale are
+  shown, not deducted (tax figures stay out, section 11). A delivery out
+  closes lots without proceeds or result. A sell beyond the holdings is
+  refused, also when an edit or deletion would cause it.
+- **Currencies:** cost is converted at the ECB rate of the day the lot was
+  opened, proceeds at the rate of the sale day, current values at the latest
+  rate. The overall total of portfolios with different base currencies is
+  given in a requested currency, else EUR, at the latest rate.
+- **Provisional transactions:** a replacement turns the provisional
+  transaction into the booking (its ID stays). The automatic replacement
+  needs an external reference and a non-provisional booking; the window
+  counts both ends. Naming the ID replaces with or without a reference. A
+  second booking with a known external reference is not an error: it books
+  nothing and returns the existing transaction with a warning.
+- **Supplied prices:** one per instrument, the newest; an older one is
+  refused. Trading days are Monday to Friday; exchange holidays are not
+  known and count. A supplied price is stale when more than the set number
+  of trading days lie between its day and today.
+- **Plausibility:** default threshold 50 %, warrants and certificates
+  150 %. A reference counts only in the price's currency (minor units
+  converted). Only security quotes carry a previous close. The last
+  valuation price is stored only when the valuation counts (not flagged, or
+  confirmed) and its service allows storing; CoinTracking's prices in the
+  linked portfolio are not stored either. A corporate action resets
+  everything stored before it was recorded or before its date, and every
+  transaction booked before it. A confirmation is bound to a hash of the
+  reference value it confirmed; a new confirmation replaces the old one.
+- **Linked CoinTracking portfolio:** positions from `getBalance`, valued at
+  CoinTracking's own price; cost is not taken over, so its gain total is
+  marked incomplete. The double-count flag also applies when only one
+  portfolio of transactions is listed.
+- **Valuation over time:** at most 12 days per call, one history request per
+  instrument.
+- **Tool groups:** boolean settings `market_data_tools` and
+  `portfolio_tools`; the later groups get their own.
+
 ## 8. Bank access over FinTS
 
 The research behind this section is in issue #20 (web research, not tested

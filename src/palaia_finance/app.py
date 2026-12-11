@@ -25,6 +25,7 @@ from .models import (
     QuoteRequest,
     SearchRequest,
 )
+from .portfolio import PortfolioService
 from .router import Router
 from .settings import Settings, load
 
@@ -44,6 +45,8 @@ class FinanceApp:
     settings: Settings
     router: Router
     adapters: dict[str, type[Adapter]]
+    #: The portfolio tools; None when the owner switched the group off.
+    portfolio: PortfolioService | None = None
 
     # ------------------------------------------------------------------ tools
 
@@ -220,8 +223,8 @@ def build(
                 ),
             )
         )
-    return FinanceApp(
-        settings=settings,
-        router=Router(active, inactive, warnings),
-        adapters=adapters,
-    )
+    for problem in settings.problems:
+        warnings.append(Warning_(code="settings", message=problem))
+    router = Router(active, inactive, warnings)
+    portfolio = PortfolioService(settings, router) if "portfolio" in settings.tool_groups else None
+    return FinanceApp(settings=settings, router=router, adapters=adapters, portfolio=portfolio)

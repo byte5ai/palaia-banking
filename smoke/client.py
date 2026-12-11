@@ -2,9 +2,12 @@
 
     python - <mcp url> <check> [<unknown service set in SERVICES>]
 
-basic:  initialize, the nine read-only tools, coverage without services,
-        and one live call (fx_convert through the ECB rates) that proves
-        egress and TLS work in the image.
+basic:      initialize, the market data and portfolio tools with their
+            read-only and write annotations, coverage without services, and
+            one live call (fx_convert through the ECB rates) that proves
+            egress and TLS work in the image.
+book:       create a portfolio and book a transaction (written to /data).
+persisted:  after a restart, the portfolio and its transaction are still there.
 """
 
 import asyncio
@@ -12,7 +15,7 @@ import sys
 
 from mcp import Client
 
-TOOLS = {
+READ_TOOLS = {
     "coverage",
     "search_instrument",
     "quote",
@@ -22,6 +25,23 @@ TOOLS = {
     "crypto_quote",
     "crypto_history",
     "crypto_portfolio",
+    "portfolio_list",
+    "portfolio_closed",
+    "portfolio_holdings_history",
+    "portfolio_transactions",
+}
+WRITE_TOOLS = {
+    "portfolio_create",
+    "portfolio_edit",
+    "portfolio_delete",
+    "portfolio_add_transaction",
+    "portfolio_add_transactions",
+    "portfolio_edit_transaction",
+    "portfolio_delete_transaction",
+    "portfolio_corporate_action",
+    "portfolio_confirm_price",
+    "portfolio_link_cointracking",
+    "price_supply",
 }
 
 
@@ -34,11 +54,13 @@ async def basic(target, unknown: str | None = None) -> None:
     async with Client(target) as client:
         tools = (await client.list_tools()).tools
         names = {t.name for t in tools}
-        if names != TOOLS:
+        if names != READ_TOOLS | WRITE_TOOLS:
             fail(f"tools are {sorted(names)}")
-        if not all(t.annotations and t.annotations.read_only_hint for t in tools):
-            fail("a tool is not marked read-only")
-        print(f"tools/list: {len(tools)} read-only tools")
+        for t in tools:
+            read_only = bool(t.annotations and t.annotations.read_only_hint)
+            if read_only != (t.name in READ_TOOLS):
+                fail(f"{t.name} is marked read_only={read_only}")
+        print(f"tools/list: {len(READ_TOOLS)} read-only and {len(WRITE_TOOLS)} write tools")
 
         cov = (await client.call_tool("coverage", {})).structured_content
         services = sorted(
@@ -68,6 +90,56 @@ async def basic(target, unknown: str | None = None) -> None:
         print(f"fx_convert: 100 EUR = {fx['data']['result']} USD ({fx['data']['rate_date']})")
 
 
+async def book(target) -> None:
+    async with Client(target) as client:
+        made = (
+            await client.call_tool("portfolio_create", {"name": "Smoke", "base_currency": "EUR"})
+        ).structured_content
+        if made.get("error"):
+            fail(f"portfolio_create: {made}")
+        pid = made["data"]["changes"][0]["after"]["id"]
+        booked = (
+            await client.call_tool(
+                "portfolio_add_transaction",
+                {
+                    "portfolio_id": pid,
+                    "coin": "BTC",
+                    "type": "delivery_in",
+                    "date": "2026-01-02",
+                    "quantity": 0.5,
+                    "external_ref": "SMOKE-1",
+                },
+            )
+        ).structured_content
+        if booked.get("error") or booked["data"]["changes"][-1]["action"] != "added":
+            fail(f"portfolio_add_transaction: {booked}")
+        again = (
+            await client.call_tool(
+                "portfolio_add_transaction",
+                {
+                    "portfolio_id": pid,
+                    "coin": "BTC",
+                    "type": "delivery_in",
+                    "date": "2026-01-02",
+                    "quantity": 0.5,
+                    "external_ref": "SMOKE-1",
+                },
+            )
+        ).structured_content
+        if again["data"]["changes"]:
+            fail(f"a second booking with the same reference booked: {again}")
+        print(f"portfolio {pid}: one transaction booked, the repeat refused")
+
+
+async def persisted(target) -> None:
+    async with Client(target) as client:
+        txs = (await client.call_tool("portfolio_transactions", {})).structured_content
+        refs = [t["external_ref"] for t in (txs.get("data") or {}).get("transactions", [])]
+        if refs != ["SMOKE-1"]:
+            fail(f"after the restart the transactions are {txs}")
+        print("after the restart: the transaction is still there")
+
+
 if __name__ == "__main__":
     url, check, *rest = sys.argv[1:]
-    asyncio.run({"basic": basic}[check](url, *rest))
+    asyncio.run({"basic": basic, "book": book, "persisted": persisted}[check](url, *rest))
