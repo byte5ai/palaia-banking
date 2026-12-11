@@ -353,8 +353,9 @@ reading where there was a choice:
 - **Tools beyond 9.4:** `portfolio_create`, `portfolio_edit` and
   `portfolio_delete` (refuses a portfolio with transactions unless
   `delete_transactions` is set; deleting the linked CoinTracking portfolio
-  unlinks it), and `portfolio_add_transactions` for many bookings in one
-  call, with the same checks per item and one result per item.
+  unlinks it). `portfolio_add_transactions` answers per item with booked,
+  replaced_provisional, duplicate (with the existing transaction) or failed
+  (with the reason), at most 500 items per call.
 - **Instruments:** an ISIN or a coin identifies an instrument; without an
   ISIN, symbol and exchange do. Quotes go by ISIN, so every service picks its
   own listing; an instrument named only by WKN takes the listing of the
