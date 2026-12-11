@@ -16,6 +16,9 @@ All notable changes to this add-on. The format follows
   (keyless public API) without a key; eodhd and cointracking with the owner's
   key, coinmarketcap with a key for its API terms and higher limits. The setting
   `services` chooses them and their order.
+- Service twelvedata with the owner's key: search, quotes and daily history
+  of stocks and ETFs by ISO MIC; its results are marked as not storable
+  (cache only).
 - Indicators SMA, EMA, RSI, MACD, Bollinger bands and ATR, checked against
   reference values from an independent implementation of the textbook
   definitions (`tests/fixtures/indicators/make_reference.py`).

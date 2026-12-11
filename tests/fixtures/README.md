@@ -10,6 +10,8 @@ copies, excerpts or rewrites of a real response.
 
 - `coinmarketcap/`, `eodhd/`, `kraken/`, `cointracking/getbalance.json`,
   `cointracking/getgains.json`
+- `twelvedata/`: invented instruments ("Example AG", symbol EXA) and an error
+  body with a placeholder message.
 - `cointracking/no_key.json`, `cointracking/sign_incorrect.json`: the short
   error bodies of CoinTracking's API (an error code and a message).
 - `indicators/reference.json`: a made-up price series with expected indicator

@@ -10,12 +10,14 @@ from .eodhd import Eodhd
 from .frankfurter import Frankfurter
 from .kraken import Kraken
 from .openfigi import OpenFigi
+from .twelvedata import TwelveData
 
 #: Every adapter the add-on ships, by service id.
 ALL_ADAPTERS: dict[str, type[Adapter]] = {
     cls.name: cls
     for cls in (
         Eodhd,
+        TwelveData,
         Frankfurter,
         OpenFigi,
         Kraken,

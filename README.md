@@ -41,6 +41,7 @@ works with `frankfurter, openfigi, kraken, coinmarketcap`.
 | `openfigi` | optional | `search_instrument` | [identifiers](docs/providers/openfigi.md) |
 | `kraken` | none | `crypto_quote`, `crypto_history` | [personal use](docs/providers/kraken.md) |
 | `eodhd` | EODHD API key | `search_instrument`, `quote`, `history` | [personal use](docs/providers/eodhd.md) |
+| `twelvedata` | Twelve Data API key | `search_instrument`, `quote`, `history` (daily) | [internal use, cache only](docs/providers/twelvedata.md) |
 | `coinmarketcap` | optional | `crypto_quote` | [personal use](docs/providers/coinmarketcap.md) |
 | `cointracking` | CoinTracking API key and secret | `crypto_portfolio` | [your own data](docs/providers/cointracking.md) |
 

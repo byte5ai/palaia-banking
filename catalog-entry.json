@@ -21,12 +21,17 @@
         "type": "string",
         "default": "frankfurter, openfigi, kraken, coinmarketcap",
         "title": "Market data services",
-        "description": "The services the add-on asks, in this order, separated by commas. Without a key: frankfurter (ECB exchange rates), openfigi (find stocks and ETFs by name, ISIN or WKN), kraken (crypto prices and history for coins traded on Kraken), coinmarketcap (prices of nearly every coin; better with a key, entered below). With a key: eodhd (stock and ETF prices and history), cointracking (your own CoinTracking portfolio)."
+        "description": "The services the add-on asks, in this order, separated by commas. Without a key: frankfurter (ECB exchange rates), openfigi (find stocks and ETFs by name, ISIN or WKN), kraken (crypto prices and history for coins traded on Kraken), coinmarketcap (prices of nearly every coin; better with a key, entered below). With a key: eodhd (stock and ETF prices and history), twelvedata (stock and ETF prices and daily history; prices may not be stored), cointracking (your own CoinTracking portfolio)."
       },
       "eodhd_api_key": {
         "type": "secret",
         "title": "EODHD API key",
         "description": "For the service eodhd. Personal use only: the data and results are for you alone, not for business purposes, and the key may not be shared. The free plan allows 20 calls a day, enough for a few quotes but not for a portfolio of a few dozen positions with history; paid plans start at 19.99 USD a month."
+      },
+      "twelvedata_api_key": {
+        "type": "secret",
+        "title": "Twelve Data API key",
+        "description": "For the service twelvedata. Personal, non-commercial use: the data is for you alone, may not be passed on or stored (the add-on keeps it only in a one-minute cache), and the key may not be shared. The free Basic plan allows 8 calls a minute and 800 a day, US stocks and ETFs only, and Twelve Data's pricing page licenses it only for testing, evaluation and development; European exchanges need a paid plan from 29 USD a month, and Twelve Data's pricing page allows programmatic processing only from the Ultra plan."
       },
       "coinmarketcap_api_key": {
         "type": "secret",

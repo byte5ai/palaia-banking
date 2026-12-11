@@ -76,7 +76,11 @@ g) Where the terms leave a point open, the restrictive reading applies: no
   Customer"; no AI clause; caching only "beyond permitted timeframes specified
   in the Documentation" is forbidden, and the documentation names none (it
   recommends caching); no redistribution, no notice. Restrictive reading:
-  cache only, no permanent price history.
+  cache only, no permanent price history. Adapter `twelvedata` (search, quote,
+  daily history); its results are marked as not storable. The pricing page
+  (read 2026-12-11) licenses the free Basic plan for testing, evaluation and
+  development only and allows programmatic processing only from the Ultra
+  plan (docs/providers/twelvedata.md).
 - **Alpha Vantage** (key) [checked 2026-12-11, undated terms] Xetra included,
   free 25 calls/day. Allowed: "personal, non-commercial use"; no AI, storage or
   notice clause. Economic indicators additionally fall under the FRED terms.
