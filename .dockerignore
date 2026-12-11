@@ -1,4 +1,6 @@
 # Only the files the Dockerfile copies belong in the build context.
+# ci.yml (job "changes") builds the image when one of them changes: keep its
+# path list in step with this file.
 *
 !pyproject.toml
 !uv.lock
