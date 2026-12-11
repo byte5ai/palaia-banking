@@ -344,6 +344,15 @@ live).
     in the secret setting `fints_product_id`. A set value takes precedence
     over the built-in one. Without either, the bank tools say that this build
     has no product registration and how to get one, and contact no bank.
+- **Terms of use** (decided 2026-12-11; written with delivery 3): the repo
+  gets terms of use for the bank access. They say that the number built into
+  the official image is for an owner running the add-on in their own
+  environment for their own accounts. Whoever hosts the add-on for someone
+  else, forks it or builds it from source must use their own FinTS product
+  registration number. The number is not part of the MIT-licensed code, so
+  the licence grants no right to it. The terms also point out that running
+  it for other people's accounts as a service can be an account information
+  service needing BaFin registration (8.1).
 - **How others handle it** (checked 2026-12-11):
   - python-fints shipped a built-in default number until 3.x. Deutsche
     Kreditwirtschaft asked the maintainers to stop because it "undermines the
@@ -472,7 +481,8 @@ live call; the unit rules from section 7 are covered there.
 2. **Portfolio, supplied prices and watchlists:** sections 6 and 7 complete,
    dashboard view.
 3. **Bank access:** section 8. Depends on the product registration, which is
-   filed at the start because of its lead time.
+   filed at the start because of its lead time. Ships with terms of use in
+   the repo (8, "Terms of use").
 4. **Later:** price alerts, import profiles per bank, further services
    (Interactive Brokers, exchange files if cleared).
 
