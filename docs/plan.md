@@ -285,13 +285,18 @@ live).
   unattended; the add-on can only read, never pay.
 - **Approval as a tool flow:** a fetch can return "approval needed in the
   bank's app" and offers a way to continue, plus a signal to the owner (same
-  need as byte5ai/palaia-browser#2). Some banks need approval for every login and
-  fetch; others use a 90-day exemption. Unattended daily runs work only for
-  banks with that exemption.
+  need as byte5ai/palaia-browser#2). How often approval is needed differs
+  per bank: some ask on every login and fetch, others grant a 90-day
+  exemption for reading. Unattended daily runs work only at banks with that
+  exemption; the add-on must work at every bank that offers FinTS, not at a
+  chosen few.
 - **Untrusted content:** booking texts are free text written by third
   parties; the `network` permission framing from byte5ai/palaia#802 applies.
-- **Bank quirks:** One bank's server behaves differently (multiple TAN prompts
-  beyond a 90-day range, zero values reported); per-bank adapters are likely.
+- **Bank quirks:** every bank server behaves a little differently (example
+  from issue #3: one asks for several TANs beyond a 90-day range and reports
+  zero values). Handling these across all German banks is the largest part
+  of the work, which is why the library choice below rests on proven bank
+  coverage.
 - **Not available over FinTS:** settlement PDFs for securities trades at most
   banks, and with them tax details.
 - **Into the portfolio:**
@@ -399,8 +404,26 @@ The legal reading in this table is ours, not legal advice. palaia is not
 offered as a hosted service: every install runs in the owner's personal
 environment (their own machine or a server they rent and control), not
 least because it holds the owner's memory with sensitive content.
-- **Library:** hbci4java (most complete, Java, LGPL) or python-fints plus an own
-  parser for depot transactions (leaner, Python). Comparison in issue #3.
+- **Library** (decided 2026-12-11): hbci4java (Java, LGPL; 4.1.17 of
+  2026-09-23, actively maintained). It is the core of Hibiscus and has
+  handled holdings and depot transactions at a wide range of German banks
+  for years. python-fints lacks depot transactions; adding them means a new
+  segment, a parser for the banks' MT536 format and every bank's quirks in
+  it, found only by users at those banks. The cost of hbci4java is a Java
+  runtime in the container and a small bridge between the Python MCP server
+  and a Java process; that bridge is our own code and fully testable without
+  a bank. Comparison in issue #3.
+- **Testing:** there is no public FinTS test server; anyone testing needs an
+  account at a German bank (GnuCash wiki, "FinTS Test Server"). So:
+  - CI tests everything that is ours without a bank: the bridge, mapping
+    into the portfolio (8 above), read-only by construction (no payment
+    segment reachable), secrets kept out of logs, the approval flow; with
+    recorded, anonymised bank responses as fixtures;
+  - bank coverage comes from hbci4java's years of use, not from our tests;
+  - before bank access is released, a beta with owners at different banks
+    who run it against their own accounts and report through a diagnostic
+    report the add-on writes without PIN, account numbers or names. Our own
+    accounts are one data point, not the target.
 
 ## 9. Architecture
 
@@ -505,7 +528,6 @@ service, without a live call; the unit rules from section 7 are covered there.
   LLMs.
 - How are German leveraged products covered permanently, beyond supplied
   prices from the bank?
-- FinTS library: hbci4java or python-fints.
 - Several people in one install (household): leave it unsupported (8.1), or
   does palaia itself get human user accounts later? That is a palaia
   question, not one for this add-on.
