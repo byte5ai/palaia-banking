@@ -68,6 +68,7 @@ class TransactionInput(_Model):
     price: float | None = Field(default=None, ge=0)
     #: ISO code, or a minor unit such as GBX for prices in pence.
     currency: str | None = None
+    #: Fees and taxes: totals in the major currency (pounds for GBX).
     fees: float = Field(default=0.0, ge=0)
     taxes: float = Field(default=0.0, ge=0)
     note: str | None = Field(default=None, max_length=2000)

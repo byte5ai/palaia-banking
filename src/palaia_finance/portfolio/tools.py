@@ -233,7 +233,11 @@ def register_portfolio_tools(server: MCPServer, service: PortfolioService) -> No
         valuation_dates: list[dt.date] | None = None,
     ) -> dict[str, Any]:
         """Which instrument was held when, in which quantity and at which
-        cost, from the transactions; an instrument's history includes the
+        cost, from the transactions. cost is in the portfolio's base
+        currency, each lot converted at the ECB rate of the day it was
+        opened, as in portfolio_list; cost_booked_in gives it per booking
+        currency, and cost_missing says why cost is empty (unknown_cost,
+        no_exchange_rate). An instrument's history includes the
         instruments it came from by a corporate action. With
         valuation_dates (at most 12), the holdings on those days are valued
         with closing prices fetched now from the services, not stored."""
@@ -300,8 +304,9 @@ def register_portfolio_tools(server: MCPServer, service: PortfolioService) -> No
         """Book a buy, sell, delivery in or out, or dividend. Name the
         instrument by ISIN, WKN, symbol and exchange (MIC), coin, or a stored
         instrument_id; a new one is resolved once and stored. price is per
-        unit in currency (GBX for pence); a delivery in without price has an
-        unknown cost. external_ref (e.g. a confirmation ID) is unique per
+        unit in currency (GBX for pence); fees and taxes are totals in the
+        major currency (pounds, also when the price is in GBX). A delivery
+        in without price has an unknown cost. external_ref (e.g. a confirmation ID) is unique per
         portfolio: a second booking with it books nothing and returns the
         existing one. A booking with external_ref replaces a provisional
         transaction: the one named in replaces, or else the only provisional
