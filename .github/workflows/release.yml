@@ -2,7 +2,7 @@ name: release
 
 # A tag v<version> on main publishes ghcr.io/byte5ai/palaia-finance:<version>
 # as one multi-arch image (linux/amd64, linux/arm64): the images built and
-# smoke-tested by the same jobs as every pull request (ci.yml), pushed as they
+# smoke-tested under the same runtime posture as pull requests, pushed as they
 # are. Creating the tag is an owner action; the version must match VERSION,
 # and the tag must point at a commit on main.
 on:
@@ -54,20 +54,136 @@ jobs:
           fi
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
-  # Builds each architecture once, smoke-tests it and keeps the tested image
-  # as an artifact of this run; publish pushes exactly that image.
-  build-and-smoke:
+  test:
     needs: validate
-    uses: ./.github/workflows/ci.yml
-    with:
-      version: ${{ needs.validate.outputs.version }}
+    uses: ./.github/workflows/validate.yml
+
+  build-release:
+    name: build image (${{ matrix.arch }})
+    needs: validate
+    environment: release
+    strategy:
+      # Each architecture is its own result: a red one does not cancel the
+      # other, so a re-run repeats only the red one.
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    # Public repo: GitHub-hosted runners are free; arm64 runs natively.
+    runs-on: ${{ matrix.runner }}
+    # Hang protection; a run takes about 1 minute.
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Image labels
+        id: labels
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          {
+            echo 'labels<<EOF'
+            echo "org.opencontainers.image.source=https://github.com/${REPO}"
+            echo "org.opencontainers.image.revision=${SHA}"
+            if [ -n "$VERSION" ]; then
+              echo "org.opencontainers.image.version=${VERSION}"
+            fi
+            echo "org.opencontainers.image.title=palaia add-on: finance"
+            echo "org.opencontainers.image.licenses=MIT"
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Require product registration
+        env:
+          PRODUCT_ID: ${{ secrets.FINTS_PRODUCT_ID }}
+        run: |
+          if [ -z "$PRODUCT_ID" ]; then
+            echo '::error::release environment is missing FINTS_PRODUCT_ID'
+            exit 1
+          fi
+
+      - name: Build (${{ matrix.platform }}, not pushed)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          tags: palaia-finance:ci
+          labels: ${{ steps.labels.outputs.labels }}
+          outputs: type=docker,dest=${{ runner.temp }}/palaia-finance-${{ matrix.arch }}.tar
+          secrets: |
+            fints_product_id=${{ secrets.FINTS_PRODUCT_ID }}
+          cache-from: type=gha,scope=finance-release-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=finance-release-${{ matrix.arch }}
+
+      # Intermediate product for the smoke test and release.yml's push: one day.
+      - name: Hand the image on
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: palaia-finance-image-${{ matrix.arch }}
+          path: ${{ runner.temp }}/palaia-finance-${{ matrix.arch }}.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  smoke-release:
+    name: smoke test (${{ matrix.arch }})
+    needs: build-release
+    strategy:
+      # As in build: one architecture's result does not cancel the other.
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    # Hang protection; a run takes under a minute.
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch the image built in this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: palaia-finance-image-${{ matrix.arch }}
+          path: ${{ runner.temp }}/image
+
+      - name: Load the image
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: docker load -i "$RUNNER_TEMP/image/palaia-finance-${ARCH}.tar"
+
+      - name: Smoke test under the supervisor's posture
+        run: smoke/smoke-test.sh palaia-finance:ci
+
+      - name: Summary
+        if: always()
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          size=$(docker image inspect palaia-finance:ci --format '{{.Size}}' 2>/dev/null || echo 0)
+          echo "### palaia-finance image (${ARCH}): $(( size / 1024 / 1024 )) MiB" >> "$GITHUB_STEP_SUMMARY"
 
   # Pushes the smoke-tested image, no rebuild. Idempotent: a tag already in
   # the registry is kept, so `gh run rerun <run-id> --failed` resumes a
   # release where it stopped.
   publish:
     name: push (${{ matrix.arch }})
-    needs: [validate, build-and-smoke]
+    needs: [validate, test, smoke-release]
     strategy:
       # Each architecture is pushed on its own: a red push does not cancel
       # the other, so a re-run repeats only the red one.

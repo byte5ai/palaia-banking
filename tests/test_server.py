@@ -7,6 +7,7 @@ import pytest
 from mcp import Client
 
 from palaia_finance.app import build
+from palaia_finance.bank import tools as bank_tools
 from palaia_finance.portfolio import watchlist_tools
 from palaia_finance.portfolio.tools import READ_TOOLS, WRITE_TOOLS
 from palaia_finance.server import create_server
@@ -27,6 +28,9 @@ PORTFOLIO_WRITE = set(WRITE_TOOLS)
 WATCHLIST_READ = set(watchlist_tools.READ_TOOLS)
 WATCHLIST_WRITE = set(watchlist_tools.WRITE_TOOLS)
 WATCHLIST = WATCHLIST_READ | WATCHLIST_WRITE
+BANK_READ = set(bank_tools.READ_TOOLS)
+BANK_WRITE = set(bank_tools.WRITE_TOOLS)
+BANK = BANK_READ | BANK_WRITE
 
 
 def _server(env=None):
@@ -37,7 +41,7 @@ def _server(env=None):
 async def test_lists_market_data_portfolio_and_watchlist_tools_with_their_annotations():
     async with Client(_server()) as client:
         tools = {t.name: t for t in (await client.list_tools()).tools}
-    assert set(tools) == MARKET_TOOLS | PORTFOLIO_READ | PORTFOLIO_WRITE | WATCHLIST
+    assert set(tools) == MARKET_TOOLS | PORTFOLIO_READ | PORTFOLIO_WRITE | WATCHLIST | BANK
     assert WATCHLIST == {
         "watchlist_list",
         "watchlist_create",
@@ -46,9 +50,9 @@ async def test_lists_market_data_portfolio_and_watchlist_tools_with_their_annota
         "watchlist_edit",
         "watchlist_remove",
     }
-    for name in MARKET_TOOLS | PORTFOLIO_READ | WATCHLIST_READ:
+    for name in MARKET_TOOLS | PORTFOLIO_READ | WATCHLIST_READ | BANK_READ:
         assert tools[name].annotations.read_only_hint, name
-    for name in PORTFOLIO_WRITE | WATCHLIST_WRITE:
+    for name in PORTFOLIO_WRITE | WATCHLIST_WRITE | BANK_WRITE:
         assert not tools[name].annotations.read_only_hint, name
     destructive = {n for n, t in tools.items() if t.annotations.destructive_hint}
     assert destructive == {
@@ -72,7 +76,7 @@ async def test_lists_market_data_portfolio_and_watchlist_tools_with_their_annota
 async def test_tool_groups_are_switched_off_in_the_settings(settings, expected):
     async with Client(_server({"SERVICES": "none", **settings})) as client:
         names = {t.name for t in (await client.list_tools()).tools}
-    assert names == expected
+    assert names == expected | BANK
 
 
 @pytest.mark.anyio

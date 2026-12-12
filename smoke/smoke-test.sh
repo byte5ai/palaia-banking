@@ -66,6 +66,30 @@ owner=$(docker exec "$NAME" stat -c '%u:%g' /data)
 [[ "$owner" == 1000:1000 ]] || fail "/data owned by $owner, expected 1000:1000"
 echo "/data owner: $owner"
 
+echo "== Java bridge under uid 1000 and the read-only root (no bank network)"
+docker exec -i "$NAME" python - <<'PY'
+import asyncio
+import json
+import zipfile
+from palaia_finance.bank.bridge import Bridge
+
+async def check():
+    # Unknown operations fail before initializing a bank dialog. Invented secrets
+    # prove that child stdout is a safe protocol response, not a message dump.
+    probe = 'EXAMPLE000000000000000001'
+    bridge = await Bridge.start({'product_id': probe, 'pin': 'invented-smoke-pin',
+                                 'operation': 'unsupported'})
+    answer = await bridge.receive()
+    assert answer == {'status': 'bank_error'}, answer
+    assert probe not in json.dumps(answer)
+    with zipfile.ZipFile('/opt/palaia-bank/lib/hbci4j-readonly.jar') as jar:
+        assert 'org/kapott/hbci/GV/GVUebSEPA.class' not in jar.namelist()
+        assert 'org/kapott/hbci/GV/GVWPDepotList.class' in jar.namelist()
+    print('Java bridge: safe response, payment job absent, depot reader present')
+
+asyncio.run(check())
+PY
+
 echo "== MCP over streamable HTTP"
 client "$MCP_URL" basic nosuchservice < "$HERE/client.py" || fail "MCP check"
 

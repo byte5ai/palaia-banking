@@ -4,8 +4,8 @@ name: ci
 # per architecture (linux/amd64, linux/arm64), each on a native runner (no
 # QEMU), and handed as an artifact to the smoke-test job, which loads it and
 # runs smoke/smoke-test.sh under the add-on supervisor's runtime posture.
-# Nothing is pushed here; release.yml calls this workflow and pushes exactly
-# the images that passed the smoke test.
+# Nothing is pushed here. release.yml builds with its protected environment
+# secret and runs the same validation workflow and smoke script before publishing.
 #
 # Build and smoke test are separate jobs, so a red smoke test (it calls a
 # live service) re-runs alone with `gh run rerun <run-id> --failed`, without
@@ -17,18 +17,11 @@ name: ci
 on:
   pull_request:
   workflow_dispatch:
-  workflow_call:
-    inputs:
-      version:
-        description: Release version for the image's version label (release.yml only)
-        type: string
-        required: false
-        default: ''
 
 permissions:
   contents: read
 
-# PR runs: a new push cancels the old run. Manual and release runs are never
+# PR runs: a new push cancels the old run. Manual runs are never
 # cancelled.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
@@ -68,46 +61,14 @@ jobs:
           elif ! files="$(git diff --name-only "$BASE_SHA" HEAD)"; then
             echo "::warning::diff against '$BASE_SHA' not computable, the image is built"
             echo "image=true" >> "$GITHUB_OUTPUT"
-          elif printf '%s\n' "$files" | grep -qE '^(Dockerfile|\.dockerignore|pyproject\.toml|uv\.lock|README\.md|LICENSE|src/|smoke/|\.github/workflows/)'; then
+          elif printf '%s\n' "$files" | grep -qE '^(Dockerfile|\.dockerignore|pyproject\.toml|uv\.lock|README\.md|LICENSE|BANK-ACCESS-TERMS\.md|bank-bridge/|src/|smoke/|\.github/workflows/)'; then
             echo "image=true" >> "$GITHUB_OUTPUT"
           else
             echo "image=false" >> "$GITHUB_OUTPUT"
           fi
 
   test:
-    name: tests, lint and catalog entry
-    # Public repo: GitHub-hosted runners are free.
-    runs-on: ubuntu-24.04
-    # Hang protection; a run takes under a minute.
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install uv (pinned)
-        run: python3 -m pip install --user uv==0.13.6
-
-      - name: Install the locked dependencies
-        run: uv sync --frozen
-
-      - name: Lint
-        run: |
-          uv run --frozen ruff check . script/check-catalog-entry
-          uv run --frozen ruff format --check . script/check-catalog-entry
-
-      - name: Tests
-        run: uv run --frozen pytest -q
-
-      # catalog-entry.json is the entry palaia's add-on index carries; it
-      # must name this image, port and every setting the code reads.
-      - name: Catalog entry
-        run: uv run --frozen script/check-catalog-entry
-
-      # palaia's bundled index carries the entry of a release; it must be
-      # that release's catalog-entry.json, unchanged.
-      - name: Catalog entry in palaia main
-        run: uv run --frozen script/check-catalog-entry palaia-main
+    uses: ./.github/workflows/validate.yml
 
   build:
     name: build image (${{ matrix.arch }})
@@ -140,7 +101,6 @@ jobs:
       - name: Image labels
         id: labels
         env:
-          VERSION: ${{ inputs.version }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
         run: |
@@ -148,9 +108,6 @@ jobs:
             echo 'labels<<EOF'
             echo "org.opencontainers.image.source=https://github.com/${REPO}"
             echo "org.opencontainers.image.revision=${SHA}"
-            if [ -n "$VERSION" ]; then
-              echo "org.opencontainers.image.version=${VERSION}"
-            fi
             echo "org.opencontainers.image.title=palaia add-on: finance"
             echo "org.opencontainers.image.licenses=MIT"
             echo 'EOF'

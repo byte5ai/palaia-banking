@@ -2,7 +2,7 @@
 
 This repository holds palaia's finance add-on: a container image that
 palaia's add-on supervisor runs and that gives the owner's AI market data,
-and later an integrated portfolio with watchlists and read-only access to
+an integrated portfolio with watchlists and read-only access to
 their bank accounts and depots. The plan is in [docs/plan.md](docs/plan.md).
 palaia itself, including the supervisor and the add-on index, lives in
 [byte5ai/palaia](https://github.com/byte5ai/palaia); the browser add-on in
@@ -11,13 +11,14 @@ layout an add-on repository follows.
 
 ## Development setup
 
-Needs [uv](https://docs.astral.sh/uv/); it brings Python 3.13 if missing.
+Needs Java 21 (JDK for the bridge tests) and [uv](https://docs.astral.sh/uv/); it brings Python 3.13 if missing.
 
 ```bash
 git clone https://github.com/byte5ai/palaia-finance.git
 cd palaia-finance
 script/setup                     # locked dependencies and the git hooks in .hooks/
-uv run pytest -q                 # tests, against fixture answers; no network
+script/test-bank-bridge          # checksummed jars, actual Java parsers/read-only proof
+uv run pytest -q                 # tests, against invented fixture answers; no bank network
 uv run ruff check . && uv run ruff format --check .
 uv run script/check-catalog-entry
 uv run script/check-catalog-entry palaia-main   # palaia's entry is the released one

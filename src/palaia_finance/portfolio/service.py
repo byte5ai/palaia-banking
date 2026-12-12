@@ -1,7 +1,7 @@
 """The portfolio tools (plan 6.1–6.4, section 7, 9.4).
 
 :class:`PortfolioService` is the one entry point to the portfolio data: the
-MCP tools, and later the CSV import and the dashboard view, go through it,
+MCP tools and bank-supplied prices go through it,
 so every booking passes the same checks (external reference, provisional
 replacement, FIFO holdings).
 

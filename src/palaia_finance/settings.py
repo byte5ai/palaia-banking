@@ -27,6 +27,7 @@ TOOL_GROUPS = {
     "market_data": "MARKET_DATA_TOOLS",
     "portfolio": "PORTFOLIO_TOOLS",
     "watchlists": "WATCHLIST_TOOLS",
+    "bank": "BANK_TOOLS",
 }
 
 #: Jump thresholds of the plausibility check (plan section 7), in percent: a
@@ -53,6 +54,7 @@ PLAIN_SETTINGS: dict[str, PlainSetting] = {
     "MARKET_DATA_TOOLS": PlainSetting("boolean", True),
     "PORTFOLIO_TOOLS": PlainSetting("boolean", True),
     "WATCHLIST_TOOLS": PlainSetting("boolean", True),
+    "BANK_TOOLS": PlainSetting("boolean", True),
     "SUPPLIED_PRICE_MAX_AGE": PlainSetting("number", 3),
     "PROVISIONAL_MATCH_DAYS": PlainSetting("number", 10),
     "JUMP_THRESHOLDS": PlainSetting("string", DEFAULT_THRESHOLDS),
@@ -77,7 +79,7 @@ INSTRUMENT_TYPES = (
 class Settings:
     services: tuple[str, ...]
     unknown_services: tuple[str, ...] = ()
-    env: dict[str, str] = field(default_factory=dict)
+    env: dict[str, str] = field(default_factory=dict, repr=False)
     tool_groups: frozenset[str] = frozenset(TOOL_GROUPS)
     #: A supplied price older than this many trading days is stale (6.4).
     supplied_price_max_age: int = 3
