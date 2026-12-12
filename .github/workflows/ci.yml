@@ -104,6 +104,11 @@ jobs:
       - name: Catalog entry
         run: uv run --frozen script/check-catalog-entry
 
+      # palaia's bundled index carries the entry of a release; it must be
+      # that release's catalog-entry.json, unchanged.
+      - name: Catalog entry in palaia main
+        run: uv run --frozen script/check-catalog-entry palaia-main
+
   build:
     name: build image (${{ matrix.arch }})
     needs: changes
