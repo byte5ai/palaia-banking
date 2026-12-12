@@ -621,3 +621,35 @@ def test_invalid_build_secret_error_does_not_echo_it(tmp_path, capsys):
     assert str(exc.value) == "Invalid product registration secret format"
     assert PIN not in capsys.readouterr().out
     assert not (tmp_path / "output").exists()
+
+
+@pytest.mark.anyio
+async def test_parallel_bank_reads_keep_diagnostics_with_their_own_result(app, monkeypatch):
+    from palaia_finance.bank.config import Connection
+
+    entered, finish = asyncio.Event(), asyncio.Event()
+
+    async def delayed_price(_):
+        entered.set()
+        await finish.wait()
+        return {"data": {"changes": []}}
+
+    async def start(fields):
+        rows = [holding()] if fields["operation"] == "holdings" else []
+        return FakeBridge([{"status": "ok", "rows": rows}])
+
+    monkeypatch.setattr(Bridge, "start", start)
+    monkeypatch.setattr(app.portfolio, "supply_price", delayed_price)
+    app.bank.config.connections["second"] = Connection.model_validate(
+        CONNECTION | {"id": "second", "user_id": "second-invented-login"}
+    )
+    app.bank.config.pins["second"] = "second-invented-pin"
+    first = asyncio.create_task(app.bank.fetch("holdings", "example", ACCOUNT))
+    await entered.wait()
+    second = await app.bank.fetch("accounts", "second")
+    finish.set()
+    result = await first
+    assert second["metadata"]["extras"]["diagnostic"]["operation"] == "accounts"
+    diagnostic = result["metadata"]["extras"]["diagnostic"]
+    assert diagnostic["operation"] == result["data"]["operation"] == "holdings"
+    assert diagnostic["rows"] == len(result["data"]["rows"]) == 1

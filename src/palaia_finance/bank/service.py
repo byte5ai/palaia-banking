@@ -206,14 +206,17 @@ class BankService:
                 self.active.discard(c.fingerprint)
                 self.running.pop(c.fingerprint, None)
         except BridgeError as exc:
+            self.report.update(operation=operation, rows=0, dropped_rows=0)
             return self._failure(str(exc))
         except (OSError, ValueError):
+            self.report.update(operation=operation, rows=0, dropped_rows=0)
             return self._failure("bridge_error")
 
     async def continue_(self, session_id: str) -> dict:
         pending = self.pending.get(session_id)
         if pending is None:
             return self._failure("approval_expired")
+        self.report.update(operation=pending.operation, rows=0, dropped_rows=0)
         if pending.bridge.busy:
             return self._out(error="This approval is already being continued.")
         remaining = max(0, math.ceil(pending.retry_at - asyncio.get_running_loop().time()))
@@ -237,6 +240,7 @@ class BankService:
             return self._failure("approval_expired")
 
     async def _event(self, pending: Pending, event: dict, token: str | None = None) -> dict:
+        self.report.update(operation=pending.operation, rows=0, dropped_rows=0)
         status = event["status"]
         if status == "approval_needed":
             token = token or secrets.token_urlsafe(24)
@@ -360,6 +364,9 @@ class BankService:
                             ),
                         )
                     )
+        # Price resolution above can yield while another bank read finishes.
+        # Publish this operation's counters atomically with its own envelope.
+        self.report.update(operation=pending.operation, rows=len(rows), dropped_rows=invalid)
         return self._out(data, warnings=warnings)
 
     async def proposals(self, bank_id: str, account_id: str, portfolio_id: int) -> dict:

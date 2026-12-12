@@ -25,6 +25,9 @@ All notable changes to this add-on. The format follows
 
 ### Fixed
 
+- Bank diagnostic counters stay attached to their own result when bank
+  reads run concurrently and price resolution yields to another read.
+
 - `indicators` names the currency and unit of a price-based indicator (SMA,
   EMA, MACD, Bollinger, ATR): those of the history it was computed from, so
   an SMA of a London listing says whether it is in pence (GBX) or pounds.
