@@ -7,10 +7,22 @@ from __future__ import annotations
 import json
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from typing import Any, ClassVar
 
+import httpx
 import pytest
 
 from palaia_finance import indicators as ind
+from palaia_finance.adapters.base import Adapter, Coverage, Result
+from palaia_finance.app import build
+from palaia_finance.models import (
+    Bar,
+    CryptoHistory,
+    History,
+    IndicatorRequest,
+    Instrument,
+    InstrumentRef,
+)
 
 REF = json.loads((Path(__file__).parent / "fixtures/indicators/reference.json").read_text())
 
@@ -123,3 +135,65 @@ def test_default_start_leaves_room_for_warm_up():
     start = ind.default_start("macd", ind.resolve_params("macd", {}), end, "1d")
     # (26 + 9 - 2) * 3 + 100 = 199 trading days ≈ 279 calendar days, + 7.
     assert (end - start).days == 286
+
+
+class _History(Adapter):
+    """Made-up closes: a London listing in pence and a coin in euros."""
+
+    name: ClassVar[str] = "fakehistory"
+    title: ClassVar[str] = "Fake history"
+    coverage: ClassVar[Coverage] = Coverage(
+        tools=("history", "crypto_history"), markets="test", instrument_types=("stock",), limits=""
+    )
+    terms_doc: ClassVar[str] = "docs/providers/fakehistory.md"
+
+    async def run(self, tool: str, request: Any) -> Result:
+        bars = [
+            Bar(time=f"2026-12-0{d}T00:00:00Z", close=c)
+            for d, c in ((7, 440.0), (8, 460.0), (9, 450.0))
+        ]
+        if tool == "history":
+            return Result(
+                data=History(
+                    instrument=Instrument(symbol="EXMP.LSE"),
+                    interval="1d",
+                    currency="GBP",
+                    unit="GBX",
+                    basis="as_traded",
+                    bars=bars,
+                )
+            )
+        return Result(
+            data=CryptoHistory(
+                coin=request.coin, vs_currency=request.vs_currency, interval="1d", bars=bars
+            )
+        )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("indicator", "currency", "unit"),
+    [("sma", "GBP", "GBX"), ("macd", "GBP", "GBX"), ("rsi", None, None)],
+)
+async def test_a_price_indicator_keeps_the_unit_of_its_history(indicator, currency, unit):
+    app = build({"SERVICES": "fakehistory"}, httpx.AsyncClient(), {"fakehistory": _History})
+    out = await app.indicators(
+        IndicatorRequest(
+            instrument=InstrumentRef(symbol="EXMP.LSE"),
+            indicator=indicator,
+            params={"period": 2} if indicator != "macd" else {"fast": 1, "slow": 2, "signal": 1},
+            start=date(2026, 12, 7),
+        )
+    )
+    assert out["error"] is None
+    assert (out["data"]["currency"], out["data"]["unit"]) == (currency, unit)
+
+
+@pytest.mark.anyio
+async def test_a_coin_indicator_is_in_the_quote_currency():
+    app = build({"SERVICES": "fakehistory"}, httpx.AsyncClient(), {"fakehistory": _History})
+    out = await app.indicators(
+        IndicatorRequest(coin="BTC", indicator="sma", params={"period": 2}, start=date(2026, 12, 7))
+    )
+    assert out["data"]["points"][-1]["values"]["sma"] == 455.0
+    assert (out["data"]["currency"], out["data"]["unit"]) == ("EUR", "EUR")

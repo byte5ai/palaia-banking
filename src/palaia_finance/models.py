@@ -293,4 +293,10 @@ class IndicatorSeries(_Model):
     params: dict[str, float]
     #: Where the history came from: the symbol or coin and its interval.
     source: str
+    #: Currency and unit of the values of a price-based indicator (SMA, EMA,
+    #: MACD, Bollinger, ATR): those of the history it was computed from, so a
+    #: London listing in pence (GBX) stays distinguishable from pounds. None
+    #: for RSI, which has no unit.
+    currency: str | None = None
+    unit: str | None = None
     points: list[IndicatorPoint]

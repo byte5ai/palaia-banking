@@ -4,6 +4,15 @@ All notable changes to this add-on. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [SemVer](https://semver.org/).
 
+## [0.1.1] - unreleased
+
+### Fixed
+
+- `indicators` names the currency and unit of a price-based indicator (SMA,
+  EMA, MACD, Bollinger, ATR): those of the history it was computed from, so
+  an SMA of a London listing says whether it is in pence (GBX) or pounds.
+  RSI has no unit and leaves both empty.
+
 ## [0.1.0] - 2026-12-12
 
 ### Added

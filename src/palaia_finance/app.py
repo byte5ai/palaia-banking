@@ -192,10 +192,18 @@ class FinanceApp:
             env.data = None
             env.error = str(exc)
             return env.model_dump(mode="json")
+        if request.indicator == "rsi":
+            currency = unit = None
+        elif request.instrument is not None:
+            currency, unit = env.data["currency"], env.data["unit"]
+        else:
+            currency = unit = env.data["vs_currency"]
         env.data = IndicatorSeries(
             indicator=request.indicator,
             params=params,
             source=f"{source}, {request.interval}",
+            currency=currency,
+            unit=unit,
             points=points,
         ).model_dump(mode="json")
         return env.model_dump(mode="json")

@@ -1,8 +1,10 @@
 # Plan: the palaia finance add-on
 
-Status: draft for review, 2026-12-10. Nothing is built yet. Not legal
-advice. **[checked]** means the provider's terms or documentation were read
-on 2026-12-09 or 2026-12-10; **[unchecked]** means not yet verified against the
+Status, 2026-12-12: deliveries 1 (market data) and 2 (portfolio, supplied
+prices, watchlists) of section 10 are built and released in 0.1.0; delivery 3
+(bank access, section 8) is open. Not legal advice. **[checked]** means the
+provider's terms or documentation were read on the date given, between
+2026-12-09 and 2026-12-11; **[unchecked]** means not yet verified against the
 source.
 
 ## 1. Goal
