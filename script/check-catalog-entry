@@ -10,10 +10,15 @@ add-on palaia cannot reach, offers settings the add-on never reads, or hands
 a key over as a plain setting.
 
 catalog-entry.json in this repository is the entry palaia's index carries
-(or will carry, from this add-on's first release on).
+from the release on whose tag it stands.
 
 Usage: uv run script/check-catalog-entry [<path or https URL of an index or entry>]
 Without an argument it checks catalog-entry.json.
+
+uv run script/check-catalog-entry palaia-main
+checks palaia main's entry instead: it must be catalog-entry.json of the
+release whose image it pins, unchanged. Comparing it with the code on main
+would fail for every change of settings before the next release.
 """
 
 from __future__ import annotations
@@ -28,6 +33,9 @@ from palaia_finance.adapters import ALL_ADAPTERS
 from palaia_finance.server import PATH, PORT
 from palaia_finance.settings import PLAIN_SETTINGS
 
+RELEASED_ENTRY = (
+    "https://raw.githubusercontent.com/byte5ai/palaia-finance/v{version}/catalog-entry.json"
+)
 PALAIA_MAIN = (
     "https://raw.githubusercontent.com/byte5ai/palaia/main/"
     "v3/server/src/palaia_hub/market/data/starter-index.json"
@@ -89,16 +97,44 @@ def problems_of(entry: dict) -> list[str]:
     return problems
 
 
-def main() -> int:
-    source = sys.argv[1] if len(sys.argv) > 1 else str(ROOT / "catalog-entry.json")
-    if source == "palaia-main":
-        source = PALAIA_MAIN
+def the_entry(source: str) -> dict | None:
     data = load(source)
     entries = [e for e in data.get("entries", [data]) if e.get("id") == ENTRY_ID]
     if len(entries) != 1:
         print(f"FAIL: {source} has {len(entries)} entries with id {ENTRY_ID}")
+        return None
+    return entries[0]
+
+
+def check_palaia_main() -> int:
+    entry = the_entry(PALAIA_MAIN)
+    if entry is None:
         return 1
-    problems = problems_of(entries[0])
+    image = str(entry.get("source", {}).get("value", ""))
+    if not IMAGE.match(image):
+        print(f"FAIL: palaia main's entry pins {image!r}, not a released image of this add-on")
+        return 1
+    version = image.rsplit(":", 1)[1]
+    released = load(RELEASED_ENTRY.format(version=version))
+    if entry != released:
+        keys = sorted(k for k in entry.keys() | released.keys() if entry.get(k) != released.get(k))
+        print(
+            f"FAIL: palaia main's entry for {version} differs from catalog-entry.json "
+            f"of v{version} in: {', '.join(keys)}"
+        )
+        return 1
+    print(f"OK: palaia main carries catalog-entry.json of v{version} unchanged")
+    return 0
+
+
+def main() -> int:
+    source = sys.argv[1] if len(sys.argv) > 1 else str(ROOT / "catalog-entry.json")
+    if source == "palaia-main":
+        return check_palaia_main()
+    entry = the_entry(source)
+    if entry is None:
+        return 1
+    problems = problems_of(entry)
     for problem in problems:
         print(f"FAIL: {problem}")
     if problems:

@@ -20,6 +20,7 @@ script/setup                     # locked dependencies and the git hooks in .hoo
 uv run pytest -q                 # tests, against fixture answers; no network
 uv run ruff check . && uv run ruff format --check .
 uv run script/check-catalog-entry
+uv run script/check-catalog-entry palaia-main   # palaia's entry is the released one
 ```
 
 The image builds and is smoke-tested in CI (`ci.yml`, required check
