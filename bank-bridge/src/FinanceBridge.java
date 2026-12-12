@@ -162,11 +162,24 @@ public final class FinanceBridge {
       if (Set.of("9340", "9930", "9931", "9942").contains(r.code))
         failures.add("authentication_failed");
       // Codes only: bank-supplied texts and parameters can contain secrets.
-      if (r.isWarning() && !BENIGN_CODES.contains(r.code)) {
+      if (r.isWarning() && !BENIGN_CODES.contains(r.code) && !followedUp(r)) {
         if (r.code.matches("3[0-9]{3}")) warningCodes.add(r.code);
         else failures.add("bank_warning");
       }
     }
+  }
+
+  // 3040 "more data follows" with a continuation point: hbci4java repeats the
+  // job itself for all five read jobs (redoAllowed() is true, HBCIJobImpl.redo()
+  // and HBCIDialog queue the next page), so the data is complete; the earlier
+  // 3040 entries only stay in the collected status. Without a continuation
+  // point nothing was fetched, so that 3040 stays a warning.
+  static boolean followedUp(HBCIRetVal r) {
+    return "3040".equals(r.code)
+        && r.params != null
+        && r.params.length > 0
+        && r.params[0] != null
+        && !r.params[0].isBlank();
   }
 
   static void message(HBCIMsgStatus s) {

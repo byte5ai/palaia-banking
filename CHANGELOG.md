@@ -33,6 +33,8 @@ All notable changes to this add-on. The format follows
   null balances with account-scoped warnings.
 - Verified FinTS authentication/status notes no longer mark successful
   reads incomplete; all other warning codes remain visible in results.
+- Reads the bank delivers in several parts (3040 with a continuation point,
+  fetched by hbci4java) no longer come back marked incomplete.
 - Bank diagnostic counters stay attached to their own result when bank
   reads run concurrently and price resolution yields to another read.
 
