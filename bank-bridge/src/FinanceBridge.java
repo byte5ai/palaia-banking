@@ -6,6 +6,8 @@ import java.nio.file.*;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.*;
 import java.util.*;
+import java.util.function.Function;
+import java.util.function.Supplier;
 import org.kapott.hbci.GV.HBCIJob;
 import org.kapott.hbci.GV_Result.*;
 import org.kapott.hbci.callback.AbstractHBCICallback;
@@ -34,6 +36,12 @@ public final class FinanceBridge {
   static final Set<String> JOBS =
       Set.of("SaldoReq", "KUmsAll", "KUmsAllCamt", "WPDepotList", "WPDepotUms");
   static final Set<String> failures = new HashSet<>();
+  // FinTS return-code list 2026-02-03, B.3; see docs/banking.md for the
+  // meanings and conservative exclusions (in particular 3010 and 3905).
+  static final Set<String> BENIGN_CODES =
+      Set.of("3050", "3060", "3076", "3920", "3955", "3956");
+  static final Set<String> warningCodes = new TreeSet<>();
+  static final Set<String> balanceWarnings = new LinkedHashSet<>();
   static Map<String, String> request;
   static int approvals;
 
@@ -124,7 +132,13 @@ public final class FinanceBridge {
         "type",
         k.type,
         "currency",
-        k.curr);
+        k.curr,
+        "balance",
+        null,
+        "balance_currency",
+        null,
+        "balance_time",
+        null);
   }
 
   static HBCIJob job(HBCIHandler h, String name, Konto k) {
@@ -147,8 +161,11 @@ public final class FinanceBridge {
         failures.add("registration_rejected");
       if (Set.of("9340", "9930", "9931", "9942").contains(r.code))
         failures.add("authentication_failed");
-      if (r.isWarning() && !Set.of("3920", "3076", "3956").contains(r.code))
-        failures.add("bank_warning");
+      // Codes only: bank-supplied texts and parameters can contain secrets.
+      if (r.isWarning() && !BENIGN_CODES.contains(r.code)) {
+        if (r.code.matches("3[0-9]{3}")) warningCodes.add(r.code);
+        else failures.add("bank_warning");
+      }
     }
   }
 
@@ -165,6 +182,90 @@ public final class FinanceBridge {
       if (t instanceof ProcessException p) message(p.getMsgStatus());
       t = t.getCause();
     }
+  }
+
+  static void executionStatus(HBCIExecStatus status) {
+    for (var id : status.getCustomerIds()) {
+      var d = status.getDialogStatus(id);
+      if (d != null) {
+        message(d.initStatus);
+        message(d.endStatus);
+        if (d.msgStatus != null) for (var m : d.msgStatus) message(m);
+        for (var e : d.getExceptions()) exception(e);
+      }
+      var exceptions = status.getExceptions(id);
+      if (exceptions != null) for (var e : exceptions) exception(e);
+    }
+  }
+
+  static Object result(List<Object> rows) {
+    return obj(
+        "status",
+        failures.contains("authentication_failed") ? "authentication_failed" : "ok",
+        "rows",
+        rows,
+        "warnings",
+        new ArrayList<>(failures),
+        "warning_codes",
+        new ArrayList<>(warningCodes),
+        "balance_unavailable",
+        new ArrayList<>(balanceWarnings));
+  }
+
+  static boolean balanceEligible(Konto k) {
+    // HIUPD's numeric account type, FinTS 3.0 Formals E.3: 30-39 = depot.
+    if (k.acctype != null && k.acctype.matches("3[0-9]")) return false;
+    if (k.type != null && k.type.toLowerCase(Locale.ROOT).contains("depot")) return false;
+    return (k.iban != null || k.number != null)
+        && (k.allowedGVs == null || k.allowedGVs.isEmpty() || k.allowedGVs.contains("HKSAL"));
+  }
+
+  static Object accounts(
+      Konto[] accounts,
+      boolean balancesSupported,
+      Function<Konto, HBCIJob> balanceJob,
+      Supplier<HBCIExecStatus> execute) {
+    List<Object> rows = new ArrayList<>();
+    Map<HBCIJob, Map<String, Object>> balances = new LinkedHashMap<>();
+    for (Konto k : accounts) {
+      Map<String, Object> row = account(k);
+      rows.add(row);
+      if (!balancesSupported || !balanceEligible(k)) continue;
+      try {
+        HBCIJob j = balanceJob.apply(k);
+        j.addToQueue();
+        balances.put(j, row);
+      } catch (RuntimeException e) {
+        exception(e);
+        balanceWarnings.add(accountId(k));
+      }
+    }
+    if (!balances.isEmpty()) {
+      try {
+        // A message/global failure can come from just one account's SaldoReq.
+        // Keep the UPD rows even when execute or an individual result fails.
+        executionStatus(execute.get());
+      } catch (RuntimeException e) {
+        exception(e);
+      }
+      for (var entry : balances.entrySet()) {
+        var r = entry.getKey().getJobResult();
+        var row = entry.getValue();
+        returns(r.getGlobStatus());
+        returns(r.getJobStatus());
+        if (r.isOK() && r instanceof GVRSaldoReq x) {
+          for (var b : x.getEntries()) {
+            if (b.konto == null || !accountId(b.konto).equals(row.get("account_id"))) continue;
+            if (b.ready == null || b.ready.value == null) continue;
+            row.put("balance", val(b.ready.value));
+            row.put("balance_currency", curr(b.ready.value));
+            row.put("balance_time", stamp(b.ready.timestamp));
+          }
+        }
+        if (row.get("balance") == null) balanceWarnings.add((String) row.get("account_id"));
+      }
+    }
+    return result(rows);
   }
 
   static String failure() {
@@ -471,17 +572,7 @@ public final class FinanceBridge {
       String op = request.get("operation");
       List<HBCIJob> jobs = new ArrayList<>();
       if (op.equals("accounts")) {
-        for (Konto k : accounts) {
-          Map<String, Object> row = account(k);
-          rows.add(row);
-          if (h.isSupported("SaldoReq") && (k.iban != null || k.number != null)) {
-            // Depot accounts may not support balances. Advertised per-account GVs win.
-            if (k.allowedGVs != null && !k.allowedGVs.contains("HKSAL")) continue;
-            HBCIJob j = job(h, "SaldoReq", k);
-            j.addToQueue();
-            jobs.add(j);
-          }
-        }
+        return accounts(accounts, h.isSupported("SaldoReq"), k -> job(h, "SaldoReq", k), h::execute);
       } else {
         Konto selected =
             Arrays.stream(accounts)
@@ -507,12 +598,7 @@ public final class FinanceBridge {
       }
       if (!jobs.isEmpty()) {
         HBCIExecStatus status = h.execute();
-        for (var d : status.getDialogStatusList()) {
-          message(d.initStatus);
-          message(d.endStatus);
-          if (d.msgStatus != null) for (var m : d.msgStatus) message(m);
-          for (var e : d.getExceptions()) exception(e);
-        }
+        executionStatus(status);
         if (!status.isOK()) throw new IllegalStateException();
         for (HBCIJob j : jobs) {
           var r = j.getJobResult();
@@ -522,23 +608,9 @@ public final class FinanceBridge {
           if (r instanceof GVRWPDepotList x) rows = holdings(x);
           if (r instanceof GVRWPDepotUms x) rows = transactions(x);
           if (r instanceof GVRKUms x) rows = cash(x);
-          if (r instanceof GVRSaldoReq x)
-            for (var balance : x.getEntries())
-              for (Object row : rows) {
-                @SuppressWarnings("unchecked")
-                Map<String, Object> a = (Map<String, Object>) row;
-                if (accountId(balance.konto).equals(a.get("account_id"))) {
-                  a.put("balance", balance.ready == null ? null : val(balance.ready.value));
-                  a.put(
-                      "balance_currency", balance.ready == null ? null : curr(balance.ready.value));
-                  a.put(
-                      "balance_time",
-                      balance.ready == null ? null : stamp(balance.ready.timestamp));
-                }
-              }
         }
       }
-      return obj("status", "ok", "rows", rows, "warnings", new ArrayList<>(failures));
+      return result(rows);
     } finally {
       HBCIUtils.done();
     }

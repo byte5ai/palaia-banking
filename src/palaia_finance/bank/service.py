@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import math
 import secrets
+import sqlite3
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date
@@ -32,8 +33,9 @@ ERRORS = {
         "ogin failure."
     ),
     "authentication_failed": (
-        "The bank rejected authentication. Check the stored login/PIN or acco"
-        "unt lock in the bank's own app. No automatic retry was made."
+        "The bank rejected the stored PIN. No further login will be attempted with it. "
+        "The owner must correct the secret setting bank_pins in palaia. "
+        "Never give a PIN to an AI."
     ),
     "approval_unsupported": (
         "This TAN method requires typed TANs or scanning. This bridge support"
@@ -69,12 +71,13 @@ UNTRUSTED = (
 )
 
 
-@dataclass
+@dataclass(repr=False)
 class Pending:
     bridge: Bridge
     connection: Connection
     operation: str
     account_id: str | None
+    pin_verifier: tuple[bytes, bytes]
     retry_at: float = 0
 
 
@@ -86,6 +89,7 @@ class BankService:
         self.pending: dict[str, Pending] = {}
         self.active: set[str] = set()
         self.running: dict[str, Bridge] = {}
+        self.rejected: dict[str, tuple[bytes, bytes]] = {}
         self.first = True
         self.report: dict[str, Any] = {
             "addon_version": __version__,
@@ -144,6 +148,18 @@ class BankService:
             error=ERRORS.get(status, status),
         )
 
+    def _pin_verifier(self, c: Connection) -> tuple[bytes, bytes]:
+        # A slow, salted verifier stays entirely inside Python and /data. Capture
+        # the attempted value before yielding, including for approval continuation.
+        previous = self.rejected.get(c.fingerprint) or self.portfolio.store.bank_pin_rejection(
+            c.fingerprint
+        )
+        salt = previous[0] if previous else secrets.token_bytes(32)
+        digest = hashlib.pbkdf2_hmac("sha256", self.config.pins[c.id].encode(), salt, 600_000)
+        if previous and secrets.compare_digest(previous[1], digest):
+            raise BridgeError("authentication_failed")
+        return salt, digest
+
     async def fetch(
         self,
         operation: str,
@@ -182,6 +198,7 @@ class BankService:
                 )
             if len(self.active) + len(self.pending) >= MAX_PENDING:
                 raise BridgeError("Too many bank reads pending; finish an existing approval first.")
+            verifier = self._pin_verifier(c)
             fields = c.bridge() | {
                 "operation": operation,
                 "pin": self.config.pins[bank_id],
@@ -201,14 +218,14 @@ class BankService:
                 bridge = await Bridge.start(fields)
                 self.running[c.fingerprint] = bridge
                 event = await bridge.receive()
-                return await self._event(Pending(bridge, c, operation, account_id), event)
+                return await self._event(Pending(bridge, c, operation, account_id, verifier), event)
             finally:
                 self.active.discard(c.fingerprint)
                 self.running.pop(c.fingerprint, None)
         except BridgeError as exc:
             self.report.update(operation=operation, rows=0, dropped_rows=0)
             return self._failure(str(exc))
-        except (OSError, ValueError):
+        except (OSError, ValueError, sqlite3.Error):
             self.report.update(operation=operation, rows=0, dropped_rows=0)
             return self._failure("bridge_error")
 
@@ -234,7 +251,7 @@ class BankService:
             event = await pending.bridge.resume()
             self.pending.pop(session_id, None)
             return await self._event(pending, event, session_id)
-        except (BridgeError, OSError):
+        except (BridgeError, OSError, sqlite3.Error):
             self.pending.pop(session_id, None)
             await pending.bridge.close()
             return self._failure("approval_expired")
@@ -262,6 +279,11 @@ class BankService:
                 status=status,
             )
         if status != "ok":
+            if status == "authentication_failed":
+                self.rejected[pending.connection.fingerprint] = pending.pin_verifier
+                self.portfolio.store.reject_bank_pin(
+                    pending.connection.fingerprint, *pending.pin_verifier
+                )
             return self._failure(status)
         rows, warnings = [], []
         invalid = 0
@@ -286,14 +308,45 @@ class BankService:
                 )
             )
         flags = event.get("warnings", [])
-        incomplete = invalid > 0 or bool(flags)
-        if flags:
+        # Forward only validated numeric codes and IDs of accepted account rows,
+        # never raw warning text, return parameters or arbitrary bridge fields.
+        codes = sorted(
+            {
+                code
+                for code in event.get("warning_codes", [])
+                if isinstance(code, str)
+                and len(code) == 4
+                and code.startswith("3")
+                and code.isascii()
+                and code.isdigit()
+            }
+        )
+        accounts = {row["account_id"] for row in rows} if pending.operation == "accounts" else set()
+        missing_balances = sorted(
+            {
+                aid
+                for aid in event.get("balance_unavailable", [])
+                if isinstance(aid, str) and aid in accounts
+            }
+        )
+        incomplete = invalid > 0 or bool(flags or codes or missing_balances)
+        if flags or codes:
             warnings.append(
                 Warning_(
                     code="bank_warning",
                     message=(
-                        "The bank or parser reported warnings; this result may be incomplete."
+                        (f"FinTS warning codes: {', '.join(codes)}. " if codes else "")
+                        + "The bank or parser reported warnings; this result may be incomplete."
                         " Compare with the bank before relying on zero or missing values."
+                    ),
+                )
+            )
+        for aid in missing_balances:
+            warnings.append(
+                Warning_(
+                    code="balance_unavailable",
+                    message=(
+                        f"Balance unavailable for account_id {aid}; the account remains usable."
                     ),
                 )
             )
@@ -303,6 +356,7 @@ class BankService:
             "account_id": pending.account_id,
             "rows": rows,
             "complete": not incomplete,
+            "bank_warning_codes": codes,
             "changes": [],
         }
         # Snapshot only; transaction bookings always need a separate explicit portfolio tool.

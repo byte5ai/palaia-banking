@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import runpy
 import sqlite3
@@ -269,6 +270,166 @@ async def test_failure_categories_safe_diagnostics_no_raw_error(app, monkeypatch
     text = json.dumps([result, report])
     for private in [PIN, PRODUCT, LOGIN, "Example Bank", "00000000", "https://bank.example"]:
         assert private not in text
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "operation", ["accounts", "transactions", "holdings", "depot_transactions"]
+)
+async def test_rejected_pin_blocks_every_subsequent_read(app, monkeypatch, operation):
+    calls = []
+    peer(monkeypatch, [{"status": "authentication_failed"}, {"status": "ok", "rows": []}], calls)
+    rejected = await app.bank.fetch("accounts", "example")
+    blocked = await app.bank.fetch(
+        operation, "example", None if operation == "accounts" else ACCOUNT
+    )
+    assert len(calls) == 1
+    assert rejected["error"] == blocked["error"] == ERRORS["authentication_failed"]
+    assert "No further login" in blocked["error"] and "bank_pins in palaia" in blocked["error"]
+    assert "retry" not in blocked["error"].lower()
+
+
+@pytest.mark.anyio
+async def test_pin_block_survives_restart_and_changed_pin_allows_login(
+    tmp_path, monkeypatch, caplog
+):
+    original = build(environment(tmp_path), httpx.AsyncClient(), {})
+    calls = []
+    peer(monkeypatch, [{"status": "authentication_failed"}], calls)
+    results = [await original.bank.fetch("accounts", "example")]
+    connection = original.bank.config.connections["example"].fingerprint
+    salt, digest = original.portfolio.store.bank_pin_rejection(connection)
+    original.portfolio.store.close()
+
+    restarted = build(environment(tmp_path), httpx.AsyncClient(), {})
+    peer(monkeypatch, [{"status": "ok", "rows": []}], calls)
+    results.append(await restarted.bank.fetch("accounts", "example"))
+    assert len(calls) == 1
+    assert results[-1]["error"] == ERRORS["authentication_failed"]
+    results.append(restarted.bank.diagnostics())
+    restarted.portfolio.store.close()
+
+    changed_pin = "corrected-invented-pin"
+    corrected = build(
+        environment(tmp_path, BANK_PINS=json.dumps({"example": changed_pin})),
+        httpx.AsyncClient(),
+        {},
+    )
+    results.append(await corrected.bank.fetch("accounts", "example"))
+    assert results[-1]["error"] is None and len(calls) == 2
+    assert calls[-1]["pin"] == changed_pin
+    results.append(corrected.bank.diagnostics())
+    corrected.portfolio.store.close()
+
+    exposed = json.dumps(results) + caplog.text
+    for private in [PIN, changed_pin, digest.hex(), salt.hex(), base64.b64encode(digest).decode()]:
+        assert private not in exposed
+    assert PIN.encode() not in (tmp_path / "portfolio.sqlite3").read_bytes()
+
+
+@pytest.mark.anyio
+async def test_pin_block_is_connection_scoped_and_salted(tmp_path, monkeypatch):
+    connections = [CONNECTION, CONNECTION | {"id": "second", "user_id": "other-invented-login"}]
+    made = build(
+        environment(
+            tmp_path,
+            BANK_CONNECTIONS=json.dumps(connections),
+            BANK_PINS=json.dumps({"example": PIN, "second": PIN}),
+        ),
+        httpx.AsyncClient(),
+        {},
+    )
+    calls = []
+    peer(monkeypatch, [{"status": "authentication_failed"}] * 2, calls)
+    await made.bank.fetch("accounts", "example")
+    await made.bank.fetch("accounts", "second")
+    assert len(calls) == 2
+    verifiers = [
+        made.portfolio.store.bank_pin_rejection(c.fingerprint)
+        for c in made.bank.config.connections.values()
+    ]
+    assert verifiers[0][0] != verifiers[1][0]
+    assert verifiers[0][1] != verifiers[1][1]
+    # Renaming the alias must not allow the same bank login/PIN to be tried again.
+    made.portfolio.store.close()
+    renamed = build(
+        environment(
+            tmp_path,
+            BANK_CONNECTIONS=json.dumps([CONNECTION | {"id": "renamed"}]),
+            BANK_PINS=json.dumps({"renamed": PIN}),
+        ),
+        httpx.AsyncClient(),
+        {},
+    )
+    assert (await renamed.bank.fetch("accounts", "renamed"))["error"]
+    assert len(calls) == 2
+
+
+@pytest.mark.anyio
+async def test_rejected_pin_after_approval_blocks_original_attempt(app, monkeypatch):
+    calls = []
+    peer(monkeypatch, [{"status": "approval_needed"}, {"status": "authentication_failed"}], calls)
+    first = await app.bank.fetch("accounts", "example")
+    # The verifier belongs to the suspended attempt, not a later configuration.
+    app.bank.config.pins["example"] = "other-invented-pin"
+    rejected = await app.bank.continue_(first["data"]["session_id"])
+    assert rejected["error"] == ERRORS["authentication_failed"]
+    app.bank.config.pins["example"] = PIN
+    assert (await app.bank.fetch("accounts", "example"))["error"] == rejected["error"]
+    assert len(calls) == 1
+
+
+@pytest.mark.anyio
+async def test_balance_failure_keeps_account_ids_usable(app, monkeypatch):
+    other_account = "b" * 24
+    peer(
+        monkeypatch,
+        [
+            {
+                "status": "ok",
+                "rows": [
+                    {"account_id": ACCOUNT, "number": "1234567890", "balance": "24.50"},
+                    {"account_id": other_account, "number": "9876543210", "balance": None},
+                ],
+                "balance_unavailable": [other_account],
+            },
+            {"status": "ok", "rows": []},
+        ],
+    )
+    result = await app.bank.fetch("accounts", "example")
+    assert result["error"] is None
+    rows = result["data"]["rows"]
+    assert [r["account_id"] for r in rows] == [ACCOUNT, other_account]
+    assert rows[0]["balance"] == 24.50 and rows[1]["balance"] is None
+    assert result["data"]["complete"] is False
+    warnings = result["warnings"]
+    assert warnings[0]["code"] == "balance_unavailable"
+    assert other_account in warnings[0]["message"]
+    assert "9876543210" not in json.dumps(warnings)
+    assert (await app.bank.fetch("holdings", "example", rows[1]["account_id"]))["error"] is None
+
+
+@pytest.mark.anyio
+async def test_bank_warning_codes_visible_but_raw_details_never_disclosed(app, monkeypatch, caplog):
+    peer(
+        monkeypatch,
+        [
+            {
+                "status": "ok",
+                "rows": [],
+                "warning_codes": ["3905", "3010", "3999", "3010", PIN, "a" * 64, {"pin": PIN}],
+                "balance_unavailable": [PIN, "b" * 24],
+            }
+        ],
+    )
+    result = await app.bank.fetch("accounts", "example")
+    assert result["data"]["bank_warning_codes"] == ["3010", "3905", "3999"]
+    assert not result["data"]["complete"]
+    for code in ["3010", "3905", "3999"]:
+        assert code in result["warnings"][0]["message"]
+        assert code not in json.dumps(app.bank.diagnostics())
+    assert PIN not in json.dumps(result) + caplog.text
+    assert "a" * 64 not in json.dumps(result)
 
 
 @pytest.mark.anyio

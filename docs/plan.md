@@ -622,6 +622,12 @@ least because it holds the owner's memory with sensitive content.
   snapshots use an appended migration in `portfolio.sqlite3`, scoped by
   connection fingerprint/account/operation. Changing the login or endpoint
   separates caches. No bank data is fetched before PIN and product checks.
+  Rejected PINs block new logins with that PIN for the same login fingerprint,
+  across tool calls and add-on restarts. An appended SQLite migration stores
+  only a random salt and PBKDF2-SHA256 verifier (600,000 iterations) under
+  `/data`; neither enters Java, results, logs or diagnostics. The owner must
+  correct `bank_pins` in palaia before a different PIN can be tried. Changing
+  the connection alias does not bypass the block.
 - **Approval:** decoupled/app approval only; `bank_continue` resumes the same
   process/dialog, including login callbacks, and may pause repeatedly.
   `owner_attention_required` tells the AI to notify the owner; minimum poll
@@ -629,8 +635,19 @@ least because it holds the owner's memory with sensitive content.
   Java heap, 120-second read bound, ten-minute approval expiry. Typed/scan
   TAN methods are explicitly unsupported in this AI-only flow; no interactive
   fallback. Bank exemptions can still allow unattended reads. No automatic
-  retry after failed authentication/network access. Every-bank coverage is
+  retry after failed network access; rejected PINs remain blocked as above.
+  Every-bank coverage is
   a beta objective, not a claim established by CI.
+- **Account listing and status codes:** optional balance failures never
+  discard the UPD account rows/IDs: failed balances remain null, with warnings
+  naming only `account_id`. Depot types (HIUPD `30`–`39` or depot designation)
+  are not queried for cash balances. Authentication rejection still blocks
+  further logins. Only verified FinTS status notes `3050`, `3060`, `3076`,
+  `3920`, `3955`, `3956` are benign for completeness. `3010` means information
+  unavailable and `3905` is not standardized in the checked list; both remain
+  warnings, along with every other non-allowlisted code. Results include the
+  numeric warning codes, never raw return text/parameters. Sources, individual
+  meanings and limits: [banking.md](banking.md#limits-and-beta-diagnostics).
 - **Mapping:** prefer CAMT to MT940 for cash; MT535 supplies holdings and
   MT536 supplies depot transactions. Only dated monetary prices of unit
   holdings with valid ISINs become bank-sourced supplied prices via the

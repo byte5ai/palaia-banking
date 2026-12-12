@@ -9,6 +9,7 @@ import org.kapott.hbci.GV_Result.*;
 import org.kapott.hbci.callback.HBCICallback;
 import org.kapott.hbci.manager.*;
 import org.kapott.hbci.status.*;
+import org.kapott.hbci.structures.*;
 import org.w3c.dom.*;
 
 /**
@@ -45,6 +46,144 @@ public final class BridgeTest {
     m.invoke(job, status, "resp", 0);
   }
 
+  static HBCIRetVal ret(String code) {
+    return new HBCIRetVal(null, null, null, code, "Invented bank status", null);
+  }
+
+  static void returnCodeChecks() {
+    for (String code : List.of("3050", "3060", "3076", "3920", "3955", "3956")) {
+      FinanceBridge.failures.clear();
+      FinanceBridge.warningCodes.clear();
+      HBCIStatus s = new HBCIStatus();
+      s.addRetVal(ret(code));
+      FinanceBridge.returns(s);
+      check(FinanceBridge.failures.isEmpty() && FinanceBridge.warningCodes.isEmpty(),
+          "benign status " + code + " does not make reads incomplete");
+    }
+    for (String code : List.of("3010", "3905", "3040", "3999")) {
+      FinanceBridge.warningCodes.clear();
+      HBCIMsgStatus s = new HBCIMsgStatus();
+      s.globStatus.addRetVal(ret("3060"));
+      s.segStatus.addRetVal(ret(code));
+      FinanceBridge.message(s);
+      check(FinanceBridge.warningCodes.equals(Set.of(code)),
+          "non-benign/unknown code " + code + " survives the summary");
+      String json = FinanceBridge.json(FinanceBridge.result(List.of()));
+      check(json.contains("\"warning_codes\":[\"" + code + "\"]"), "warning code in result");
+      check(!json.contains("Invented bank status"), "raw bank warning text excluded");
+    }
+    for (String code : List.of("9340", "9930", "9931", "9942")) {
+      FinanceBridge.failures.clear();
+      HBCIStatus s = new HBCIStatus();
+      s.addRetVal(ret(code));
+      FinanceBridge.returns(s);
+      check(FinanceBridge.failure().equals("authentication_failed"), "PIN status " + code);
+    }
+    FinanceBridge.failures.clear();
+    FinanceBridge.warningCodes.clear();
+  }
+
+  @SuppressWarnings("unchecked")
+  static void accountChecks(HBCIHandler h) {
+    List<HBCIJob> balances = new ArrayList<>();
+    java.util.function.Function<Konto, HBCIJob> factory = k -> {
+      HBCIJob j = FinanceBridge.job(h, "SaldoReq", k);
+      balances.add(j);
+      return j;
+    };
+    Konto cash = new Konto("00000000", "1234567890");
+    cash.iban = "DE79000000001234567890";
+    cash.bic = "EXMPDE00XXX";
+    cash.allowedGVs = new ArrayList<>();
+    check(FinanceBridge.balanceEligible(cash), "missing per-account GVs do not exclude cash");
+    cash.allowedGVs = List.of("HKWPD");
+    check(!FinanceBridge.balanceEligible(cash), "explicit per-account GVs exclude balances");
+    cash.allowedGVs = null;
+    Konto depot = new Konto("00000000", "1234567891");
+    for (String type : List.of("30", "31", "39")) {
+      depot.acctype = type;
+      check(!FinanceBridge.balanceEligible(depot), "numeric depot type " + type + " excluded");
+    }
+    depot.acctype = null;
+    depot.type = "Invented Wertpapierdepot";
+    check(!FinanceBridge.balanceEligible(depot), "textual depot type excluded");
+    depot.type = null;
+    depot.acctype = "30";
+    Konto card = new Konto("00000000", "1234567892");
+    card.iban = "DE79000000001234567890";
+    card.bic = "EXMPDE00XXX";
+    card.type = "Invented card account";
+    card.allowedGVs = new ArrayList<>();
+    int[] executions = {0};
+    var listed = (Map<String, Object>) FinanceBridge.accounts(new Konto[] {cash, depot, card}, true, factory, () -> {
+      executions[0]++;
+      check(balances.size() == 2, "no balance job queued for depot");
+      GVRSaldoReq good = (GVRSaldoReq) balances.get(0).getJobResult();
+      good.getJobStatus().addRetVal(ret("0020"));
+      GVRSaldoReq.Info balance = new GVRSaldoReq.Info();
+      balance.konto = cash;
+      balance.ready = new Saldo();
+      balance.ready.value = new Value("24.50", "EUR");
+      balance.ready.timestamp = new Date(0);
+      good.store(balance);
+      balances.get(1).getJobResult().getJobStatus().addRetVal(ret("9210"));
+      HBCIMsgStatus failedMessage = new HBCIMsgStatus();
+      failedMessage.globStatus.addRetVal(ret("9050"));
+      HBCIDialogStatus dialog = new HBCIDialogStatus();
+      dialog.msgStatus = new HBCIMsgStatus[] {failedMessage};
+      HBCIExecStatus status = new HBCIExecStatus();
+      status.addDialogStatus("invented-login", dialog);
+      return status;
+    });
+    check(executions[0] == 1, "one balance execution, no retry");
+    check(listed.get("status").equals("ok"), "failed balance/global status preserves listing");
+    var rows = (List<Map<String, Object>>) listed.get("rows");
+    check(rows.size() == 3, "cash, depot and failed card remain listed");
+    check(new java.math.BigDecimal(rows.get(0).get("balance").toString())
+        .compareTo(new java.math.BigDecimal("24.50")) == 0, "successful balance preserved");
+    check(rows.get(1).get("balance") == null && rows.get(2).get("balance") == null,
+        "no invented depot or failed-card balance");
+    check(FinanceBridge.balanceWarnings.equals(Set.of(FinanceBridge.accountId(card))),
+        "failed balance warning names only the affected account_id");
+    String warnings = FinanceBridge.json(listed.get("balance_unavailable"));
+    check(!warnings.contains(card.number), "no account number in balance warning");
+    h.reset();
+    balances.clear();
+    FinanceBridge.balanceWarnings.clear();
+    listed = (Map<String, Object>) FinanceBridge.accounts(new Konto[] {cash}, true, factory, () -> {
+      HBCIMsgStatus rejected = new HBCIMsgStatus();
+      rejected.globStatus.addRetVal(ret("9942"));
+      HBCIDialogStatus dialog = new HBCIDialogStatus();
+      dialog.initStatus = rejected;
+      HBCIExecStatus status = new HBCIExecStatus();
+      status.addDialogStatus("invented-login", dialog);
+      return status;
+    });
+    check(listed.get("status").equals("authentication_failed"),
+        "balance authentication rejection still activates the PIN block");
+    h.reset();
+    balances.clear();
+    FinanceBridge.balanceWarnings.clear();
+    FinanceBridge.failures.clear();
+    listed = (Map<String, Object>) FinanceBridge.accounts(new Konto[] {cash}, true, k -> {
+      throw new IllegalStateException("invented account-specific queue failure");
+    }, () -> { throw new AssertionError("no queued job may execute"); });
+    check(listed.get("status").equals("ok"), "account-specific queue failure keeps listing");
+    check(FinanceBridge.balanceWarnings.equals(Set.of(FinanceBridge.accountId(cash))),
+        "queue failure names only account_id");
+    FinanceBridge.balanceWarnings.clear();
+    listed = (Map<String, Object>) FinanceBridge.accounts(new Konto[] {cash}, true, factory, () -> {
+      throw new IllegalStateException("invented balance execution failure");
+    });
+    check(listed.get("status").equals("ok"), "balance exception preserves account listing");
+    check(((List<?>) listed.get("rows")).size() == 1, "account survives balance exception");
+    check(FinanceBridge.balanceWarnings.equals(Set.of(FinanceBridge.accountId(cash))),
+        "balance exception produces account-scoped warning");
+    h.reset();
+    balances.clear();
+    FinanceBridge.balanceWarnings.clear();
+  }
+
   public static void main(String[] args) throws Exception {
     TimeZone.setDefault(TimeZone.getTimeZone("Europe/Berlin"));
     FinanceBridge.request =
@@ -68,6 +207,7 @@ public final class BridgeTest {
     try (var p = new FinanceBridge.Passport(cache);
         var h = new HBCIHandler("300", p, true)) {
       Properties bpd = new Properties();
+      bpd.setProperty("BPA.numgva", "10");
       // Advertise a payment too, as a real bank would. It must still be impossible.
       for (String[] gv :
           new String[][] {
@@ -85,6 +225,8 @@ public final class BridgeTest {
       upd.setProperty("KInfo.KTV.number", "1234567890");
       upd.setProperty("KInfo.cur", "EUR");
       p.setUPD(upd);
+      returnCodeChecks();
+      accountChecks(h);
       for (String name : FinanceBridge.JOBS) check(h.newJob(name) != null, "read job " + name);
       for (String name : List.of("UebSEPA", "LastSEPA", "DauerSEPANew", "ChangePIN", "WPOrder")) {
         blocked(() -> h.newJob(name), "no payment class " + name);
@@ -242,7 +384,7 @@ public final class BridgeTest {
           Files.getPosixFilePermissions(cache)
               .equals(java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")),
           "cache permissions");
-      // Classification uses bank return codes/text internally, never returns them.
+      // Registration classification inspects raw bank text internally; no raw text escapes.
       HBCIStatus status = new HBCIStatus();
       status.addRetVal(
           new HBCIRetVal(null, null, null, "9000", "Example product rejected", new String[0]));
@@ -252,6 +394,11 @@ public final class BridgeTest {
           "registration distinct from login");
       FinanceBridge.failures.clear();
       var callback = new FinanceBridge.Callback();
+      blocked(
+          () -> callback.callback(p, HBCICallback.WRONG_PIN, "hidden", 0, new StringBuffer()),
+          "wrong-PIN callback aborts instead of asking for another PIN");
+      check(FinanceBridge.failure().equals("authentication_failed"), "wrong-PIN callback category");
+      FinanceBridge.failures.clear();
       blocked(
           () -> callback.callback(p, HBCICallback.NEED_PT_TAN, "hidden", 0, new StringBuffer()),
           "typed TAN rejected");

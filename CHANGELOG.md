@@ -25,6 +25,14 @@ All notable changes to this add-on. The format follows
 
 ### Fixed
 
+- Rejected bank PINs block further logins with the same PIN across tool
+  calls and add-on restarts; only salted verifiers persist, and correcting
+  `bank_pins` in palaia allows a different PIN to be tried.
+- Failed optional balance queries preserve account listings and usable
+  account IDs; depot accounts skip cash balances and affected accounts get
+  null balances with account-scoped warnings.
+- Verified FinTS authentication/status notes no longer mark successful
+  reads incomplete; all other warning codes remain visible in results.
 - Bank diagnostic counters stay attached to their own result when bank
   reads run concurrently and price resolution yields to another read.
 
