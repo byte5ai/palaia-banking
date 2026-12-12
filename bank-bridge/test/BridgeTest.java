@@ -72,6 +72,23 @@ public final class BridgeTest {
       check(json.contains("\"warning_codes\":[\"" + code + "\"]"), "warning code in result");
       check(!json.contains("Invented bank status"), "raw bank warning text excluded");
     }
+    // A 3040 with a continuation point was followed by hbci4java: complete.
+    FinanceBridge.failures.clear();
+    FinanceBridge.warningCodes.clear();
+    HBCIStatus paged = new HBCIStatus();
+    paged.addRetVal(
+        new HBCIRetVal(null, null, null, "3040", "Invented bank status", new String[] {"P-0001"}));
+    FinanceBridge.returns(paged);
+    check(FinanceBridge.failures.isEmpty() && FinanceBridge.warningCodes.isEmpty(),
+        "3040 with a continuation point does not make reads incomplete");
+    for (String[] params : List.of(new String[0], new String[] {""})) {
+      FinanceBridge.warningCodes.clear();
+      HBCIStatus unpaged = new HBCIStatus();
+      unpaged.addRetVal(new HBCIRetVal(null, null, null, "3040", "Invented bank status", params));
+      FinanceBridge.returns(unpaged);
+      check(FinanceBridge.warningCodes.equals(Set.of("3040")),
+          "3040 without a continuation point stays a warning");
+    }
     for (String code : List.of("9340", "9930", "9931", "9942")) {
       FinanceBridge.failures.clear();
       HBCIStatus s = new HBCIStatus();

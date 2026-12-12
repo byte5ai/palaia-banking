@@ -145,9 +145,12 @@ list, 2026-02-03, B.3**, available from the
 | 3955 | Approval uses another channel | Benign for completeness; the approval flow must finish |
 | 3956 | Strong authentication pending | Benign for completeness; the approval flow must finish |
 
-Only the six codes marked benign are exempted. Other codes, including
-`3040` (additional data/pagination), stay visible and conservatively mark
-the result incomplete. Numeric depot account types `30`–`39` come from
+Only the six codes marked benign are exempted, plus `3040` (more data
+follows) when it carries a continuation point: hbci4java then fetches the
+remaining pages itself for all five read jobs (`redoAllowed()` in
+hbci4java 4.1.17), so the data is complete. A `3040` without a continuation
+point, and every other code, stays visible and conservatively marks the
+result incomplete. Numeric depot account types `30`–`39` come from
 **FinTS 3.0 Formals, 2017-10-06, E.3 (HIUPD)** on the same specification
 page; a textual depot designation is also recognized.
 
