@@ -175,6 +175,14 @@ MIGRATIONS: tuple[str, ...] = (
         PRIMARY KEY (connection, account_id, operation)
     );
     """,
+    # 4: rejected PIN verifiers, never the PIN. Separate from bank snapshots/results.
+    """
+    CREATE TABLE bank_pin_rejections (
+        connection TEXT PRIMARY KEY,
+        salt BLOB NOT NULL,
+        digest BLOB NOT NULL
+    );
+    """,
 )
 
 
@@ -267,6 +275,19 @@ class Store:
         return [dict(r) for r in self.conn.execute(sql, args).fetchall()]
 
     # ----------------------------------------------------------- portfolios
+
+    def bank_pin_rejection(self, connection: str) -> tuple[bytes, bytes] | None:
+        row = self.conn.execute(
+            "SELECT salt, digest FROM bank_pin_rejections WHERE connection = ?", (connection,)
+        ).fetchone()
+        return (row["salt"], row["digest"]) if row else None
+
+    def reject_bank_pin(self, connection: str, salt: bytes, digest: bytes) -> None:
+        self.conn.execute(
+            "INSERT INTO bank_pin_rejections VALUES (?, ?, ?) "
+            "ON CONFLICT(connection) DO UPDATE SET salt = excluded.salt, digest = excluded.digest",
+            (connection, salt, digest),
+        )
 
     def bank_snapshot(self, connection: str, account_id: str, operation: str, data: dict) -> None:
         self.conn.execute(
