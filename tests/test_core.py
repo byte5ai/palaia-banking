@@ -171,7 +171,7 @@ def test_settings_values_are_parsed_and_bad_ones_reported():
         },
         set(),
     )
-    assert s.tool_groups == frozenset({"market_data", "watchlists"})
+    assert s.tool_groups == frozenset({"market_data", "watchlists", "bank"})
     assert s.supplied_price_max_age == 5
     assert s.provisional_match_days == 10
     assert s.jump_threshold("stock") == 40.0
@@ -180,6 +180,6 @@ def test_settings_values_are_parsed_and_bad_ones_reported():
     assert len(s.problems) == 2
     assert any("leveraged 300" in p for p in s.problems)
     defaults = load({}, set())
-    assert defaults.tool_groups == frozenset({"market_data", "portfolio", "watchlists"})
+    assert defaults.tool_groups == frozenset({"market_data", "portfolio", "watchlists", "bank"})
     assert defaults.jump_threshold("certificate") == 150.0
     assert defaults.jump_threshold("etf") == 50.0

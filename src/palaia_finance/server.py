@@ -7,6 +7,7 @@ import logging
 import os
 import signal
 import sys
+from contextlib import asynccontextmanager
 from datetime import date
 from typing import Any
 
@@ -17,6 +18,7 @@ from starlette.responses import JSONResponse
 
 from . import __version__
 from .app import FinanceApp, build, make_client
+from .bank.tools import register_bank_tools
 from .envelope import guard
 from .models import (
     CryptoHistoryRequest,
@@ -69,11 +71,20 @@ def _ref(isin: str | None, symbol: str | None, exchange: str | None) -> Instrume
 
 
 def create_server(app: FinanceApp) -> MCPServer:
+    @asynccontextmanager
+    async def lifespan(_: MCPServer):
+        try:
+            yield
+        finally:
+            if app.bank is not None:
+                await app.bank.close()
+
     server = MCPServer(
         name="palaia-finance",
         title="palaia finance",
         instructions=INSTRUCTIONS,
         version=__version__,
+        lifespan=lifespan,
     )
     if "market_data" in app.settings.tool_groups:
         _market_data_tools(server, app)
@@ -81,6 +92,8 @@ def create_server(app: FinanceApp) -> MCPServer:
         register_portfolio_tools(server, app.portfolio)
     if app.watchlists is not None:
         register_watchlist_tools(server, app.watchlists)
+    if app.bank is not None:
+        register_bank_tools(server, app.bank)
 
     @server.custom_route("/healthz", methods=["GET"])
     async def healthz(_: Request) -> JSONResponse:

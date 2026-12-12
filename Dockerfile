@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # palaia add-on: finance (byte5ai/palaia-finance, palaia ADR-008).
 #
 # One container with the MCP server (streamable HTTP on :8940/mcp, health on
@@ -16,10 +17,23 @@ FROM python:3.13.18-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfe
 
 # uv installs exactly the versions in uv.lock; it stays in this stage.
 RUN pip install --no-cache-dir uv==0.13.6
+RUN apt-get update && apt-get install -y --no-install-recommends openjdk-21-jdk-headless \
+ && apt-get clean
 
 WORKDIR /src
 COPY pyproject.toml uv.lock README.md LICENSE ./
 COPY src ./src
+COPY bank-bridge ./bank-bridge
+COPY BANK-ACCESS-TERMS.md ./
+RUN python bank-bridge/prepare.py /opt/palaia-bank/lib \
+ && mkdir -p /opt/palaia-bank/classes \
+ && javac -cp '/opt/palaia-bank/lib/*' -d /opt/palaia-bank/classes bank-bridge/src/FinanceBridge.java \
+ && cp bank-bridge/NOTICE.md bank-bridge/COPYING.LIB /opt/palaia-bank/ \
+ && cp BANK-ACCESS-TERMS.md /opt/palaia-bank/
+# Optional only in official release builds. The clear text never enters a layer,
+# an argument, environment, metadata, or compiler output. Source builds stay empty.
+RUN --mount=type=secret,id=fints_product_id \
+    python bank-bridge/encode_product.py /run/secrets/fints_product_id src/palaia_finance/bank/product.bin
 ENV UV_PROJECT_ENVIRONMENT=/opt/palaia-finance \
     UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
@@ -28,7 +42,10 @@ RUN uv sync --frozen --no-dev --no-editable
 
 FROM python:3.13.18-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
+RUN apt-get update && apt-get install -y --no-install-recommends openjdk-21-jre-headless \
+ && apt-get clean
 COPY --from=build /opt/palaia-finance /opt/palaia-finance
+COPY --from=build /opt/palaia-bank /opt/palaia-bank
 
 # /data is the add-on's named volume. Docker fills a new, empty named volume
 # from this directory, ownership included, so it must exist and belong to

@@ -1,11 +1,11 @@
 {
   "id": "palaia.finance",
   "name": "Finance",
-  "one_liner": "Prices, history and indicators for stocks, ETFs, currencies and crypto, from market data services you choose, and your portfolio and watchlists kept in palaia, for all your AI apps.",
+  "one_liner": "Market data, portfolio and watchlists, plus read-only FinTS bank and depot access, for your AI apps through palaia.",
   "kind": "container",
   "source": {
     "type": "image",
-    "value": "ghcr.io/byte5ai/palaia-finance:0.1.0"
+    "value": "ghcr.io/byte5ai/palaia-finance:0.2.0"
   },
   "permissions": [
     "network"
@@ -98,6 +98,27 @@
         "type": "secret",
         "title": "OpenFIGI API key (optional)",
         "description": "For the service openfigi; it works without a key. A free key raises the limits from 25 to 250 lookups and from 5 to 20 searches a minute."
+      },
+      "bank_tools": {
+        "type": "boolean",
+        "default": true,
+        "title": "Bank tools",
+        "description": "Offer read-only FinTS account and depot tools to AI clients. Depot prices may update supplied prices locally; holdings and bookings require explicit portfolio changes. See the bank access terms in the repository."
+      },
+      "bank_connections": {
+        "type": "secret",
+        "title": "Bank connections (JSON)",
+        "description": "A JSON array of connections, each with id, label, blz, url (the bank's HTTPS FinTS endpoint), user_id and optional customer_id, tan_method (decoupled app approval code) and tan_media. Several banks are supported. Example: [{\"id\":\"example\",\"label\":\"Example Bank\",\"blz\":\"00000000\",\"url\":\"https://bank.example/fints\",\"user_id\":\"example-login\"}]. Credentials belong only in these settings, never in an AI conversation. See docs/banking.md."
+      },
+      "bank_pins": {
+        "type": "secret",
+        "title": "Bank PINs (JSON)",
+        "description": "A JSON object mapping connection IDs from bank_connections to their PINs. The PIN is stored on your palaia server so fetches can run unattended; the add-on can only read, never pay. palaia encrypts the secret store, but the encryption key lies next to the data: it protects a lost backup, not a compromised server. Your bank's conditions may prohibit unsecured electronic PIN storage. Never give a PIN to an AI or pass it in a tool call."
+      },
+      "fints_product_id": {
+        "type": "secret",
+        "title": "Own FinTS product registration (optional)",
+        "description": "Your own 25-character product registration number from fints.org. Overrides the number encoded in official unmodified release images. Required for source builds, forks and hosting for others. A build without either registration contacts no bank. See BANK-ACCESS-TERMS.md."
       }
     }
   },

@@ -105,7 +105,7 @@ def test_a_database_of_the_portfolio_core_is_migrated_and_keeps_its_data(tmp_pat
     conn.commit()
     conn.close()
     store = Store.open(tmp_path)
-    assert store.version == len(MIGRATIONS) == 2
+    assert store.version == len(MIGRATIONS)
     assert [p["name"] for p in store.portfolios()] == ["Depot"]
     assert store.add_watchlist("Ideas")["id"] == 1
 

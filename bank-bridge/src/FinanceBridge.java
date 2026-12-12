@@ -1,0 +1,568 @@
+package ai.palaia.finance;
+
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.time.*;
+import java.util.*;
+import org.kapott.hbci.GV.HBCIJob;
+import org.kapott.hbci.GV_Result.*;
+import org.kapott.hbci.callback.AbstractHBCICallback;
+import org.kapott.hbci.exceptions.ProcessException;
+import org.kapott.hbci.manager.*;
+import org.kapott.hbci.passport.*;
+import org.kapott.hbci.status.*;
+import org.kapott.hbci.structures.*;
+
+/**
+ * One bank operation per process. Secrets travel on stdin, never argv or disk. Stdout is a small
+ * JSON-lines protocol; all library output is discarded. Only app approval can suspend a request; it
+ * resumes on the literal 'continue'.
+ */
+public final class FinanceBridge {
+  static {
+    // Bank XML must never resolve local files or external network resources.
+    System.setProperty("javax.xml.accessExternalDTD", "");
+    System.setProperty("javax.xml.accessExternalSchema", "");
+    System.setProperty("javax.xml.accessExternalStylesheet", "");
+  }
+
+  static final PrintStream OUTPUT = System.out;
+  static final BufferedReader INPUT =
+      new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+  static final Set<String> JOBS =
+      Set.of("SaldoReq", "KUmsAll", "KUmsAllCamt", "WPDepotList", "WPDepotUms");
+  static final Set<String> failures = new HashSet<>();
+  static Map<String, String> request;
+  static int approvals;
+
+  static Map<String, Object> obj(Object... pairs) {
+    Map<String, Object> out = new LinkedHashMap<>();
+    for (int i = 0; i < pairs.length; i += 2) out.put((String) pairs[i], pairs[i + 1]);
+    return out;
+  }
+
+  static String json(Object x) {
+    if (x == null) return "null";
+    if (x instanceof Number || x instanceof Boolean) return x.toString();
+    if (x instanceof Map<?, ?> m) {
+      List<String> a = new ArrayList<>();
+      m.forEach((k, v) -> a.add(json(k.toString()) + ":" + json(v)));
+      return "{" + String.join(",", a) + "}";
+    }
+    if (x instanceof Collection<?> c)
+      return "[" + String.join(",", c.stream().map(FinanceBridge::json).toList()) + "]";
+    String s = x.toString();
+    // Defence in depth for bank-controlled strings, including message dumps.
+    if (request != null)
+      for (String key : List.of("pin", "product_id", "user_id", "customer_id")) {
+        String secret = request.get(key);
+        if (secret != null && !secret.isEmpty()) s = s.replace(secret, "[redacted]");
+      }
+    StringBuilder b = new StringBuilder("\"");
+    for (char ch : s.toCharArray()) {
+      if (ch == '"' || ch == '\\') b.append('\\').append(ch);
+      else if (ch < 32) b.append(String.format("\\u%04x", (int) ch));
+      else b.append(ch);
+    }
+    return b.append('"').toString();
+  }
+
+  static void emit(Object value) {
+    OUTPUT.println(json(value));
+    OUTPUT.flush();
+  }
+
+  static String day(Date d) {
+    return d == null
+        ? null
+        : d.toInstant().atZone(ZoneId.of("Europe/Berlin")).toLocalDate().toString();
+  }
+
+  static String stamp(Date d) {
+    return d == null ? null : d.toInstant().toString();
+  }
+
+  static String val(Value v) {
+    return v == null ? null : v.getBigDecimalValue().toPlainString();
+  }
+
+  static String val(BigDecimalValue v) {
+    return v == null ? null : v.getValue().toPlainString();
+  }
+
+  static String curr(Value v) {
+    return v == null ? null : v.getCurr();
+  }
+
+  static String curr(BigDecimalValue v) {
+    return v == null ? null : v.getCurr();
+  }
+
+  static String accountId(Konto k) {
+    // Opaque within this connection, stable across fetches; no substring of a number.
+    try {
+      byte[] d =
+          java.security.MessageDigest.getInstance("SHA-256")
+              .digest(
+                  (k.blz + ":" + k.number + ":" + k.subnumber).getBytes(StandardCharsets.UTF_8));
+      return HexFormat.of().formatHex(d).substring(0, 24);
+    } catch (Exception e) {
+      throw new IllegalStateException();
+    }
+  }
+
+  static Map<String, Object> account(Konto k) {
+    return obj(
+        "account_id",
+        accountId(k),
+        "iban",
+        k.iban,
+        "number",
+        k.number,
+        "type",
+        k.type,
+        "currency",
+        k.curr);
+  }
+
+  static HBCIJob job(HBCIHandler h, String name, Konto k) {
+    if (!JOBS.contains(name)) throw new IllegalArgumentException("unsupported");
+    if (!h.isSupported(name)) {
+      failures.add("not_supported");
+      throw new IllegalStateException();
+    }
+    HBCIJob j = h.newJob(name);
+    j.setParam("my", k);
+    return j;
+  }
+
+  static void returns(HBCIStatus status) {
+    if (status == null) return;
+    for (HBCIRetVal r : status.getRetVals()) {
+      String text = r.text == null ? "" : r.text.toLowerCase(Locale.ROOT);
+      if (r.isError()
+          && (text.contains("produkt") || text.contains("product") || text.contains("registrier")))
+        failures.add("registration_rejected");
+      if (Set.of("9340", "9930", "9931", "9942").contains(r.code))
+        failures.add("authentication_failed");
+      if (r.isWarning() && !Set.of("3920", "3076", "3956").contains(r.code))
+        failures.add("bank_warning");
+    }
+  }
+
+  static void message(HBCIMsgStatus s) {
+    if (s != null) {
+      returns(s.globStatus);
+      returns(s.segStatus);
+    }
+  }
+
+  static void exception(Throwable t) {
+    Set<Throwable> seen = new HashSet<>();
+    while (t != null && seen.add(t)) {
+      if (t instanceof ProcessException p) message(p.getMsgStatus());
+      t = t.getCause();
+    }
+  }
+
+  static String failure() {
+    for (String f :
+        List.of(
+            "registration_rejected",
+            "authentication_failed",
+            "approval_unsupported",
+            "tan_method_missing",
+            "tan_media_missing",
+            "not_supported")) if (failures.contains(f)) return f;
+    return "bank_error";
+  }
+
+  static class Callback extends AbstractHBCICallback {
+    public void log(String msg, int level, Date d, StackTraceElement trace) {
+      /* Includes HKVVB: never log. */
+    }
+
+    public void status(HBCIPassport p, int tag, Object[] data) {
+      /* No raw status or messages. */
+    }
+
+    public void callback(HBCIPassport p, int reason, String msg, int datatype, StringBuffer ret) {
+      String answer = null;
+      switch (reason) {
+        case NEED_PT_PIN:
+          answer = request.get("pin");
+          break;
+        case NEED_COUNTRY:
+          answer = "DE";
+          break;
+        case NEED_BLZ:
+          answer = request.get("blz");
+          break;
+        case NEED_HOST:
+          answer = request.get("url");
+          break;
+        case NEED_PORT:
+          answer = "443";
+          break;
+        case NEED_FILTER:
+          answer = "Base64";
+          break;
+        case NEED_USERID:
+          answer = request.get("user_id");
+          break;
+        case NEED_CUSTOMERID:
+          answer = request.getOrDefault("customer_id", request.get("user_id"));
+          break;
+        case NEED_PT_SECMECH:
+          answer = request.get("tan_method");
+          if (answer == null
+              || Arrays.stream(ret.toString().split("\\|"))
+                  .noneMatch(s -> s.startsWith(request.get("tan_method") + ":"))) {
+            failures.add("tan_method_missing");
+            throw new IllegalStateException();
+          }
+          break;
+        case NEED_PT_TANMEDIA:
+          answer = request.get("tan_media");
+          if (answer == null || answer.isEmpty()) {
+            failures.add("tan_media_missing");
+            throw new IllegalStateException();
+          }
+          break;
+        case NEED_PT_DECOUPLED:
+        case NEED_PT_DECOUPLED_RETRY:
+          if (++approvals > 30) throw new IllegalStateException();
+          int wait = 0;
+          if (reason == NEED_PT_DECOUPLED_RETRY)
+            try {
+              wait = Math.max(0, Math.min(120, Integer.parseInt(ret.toString())));
+            } catch (Exception ignored) {
+            }
+          emit(obj("status", "approval_needed", "retry_after_seconds", wait));
+          try {
+            if (!"continue".equals(INPUT.readLine())) throw new IllegalStateException();
+          } catch (IOException e) {
+            throw new IllegalStateException();
+          }
+          answer = "";
+          break;
+        case HAVE_INST_MSG:
+        case NEED_CONNECTION:
+        case CLOSE_CONNECTION:
+        case USERID_CHANGED:
+          return;
+        case WRONG_PIN:
+          failures.add("authentication_failed");
+          throw new IllegalStateException();
+        case NEED_PT_TAN:
+        case NEED_PT_PHOTOTAN:
+        case NEED_PT_QRTAN:
+          failures.add("approval_unsupported");
+          throw new IllegalStateException();
+        default:
+          throw new IllegalStateException(); // no interactive corrections or insecure fallback
+      }
+      ret.replace(0, ret.length(), answer == null ? "" : answer);
+    }
+  }
+
+  static String cacheValue(Object value) {
+    String safe = value.toString();
+    for (String key : List.of("pin", "product_id")) {
+      String secret = request.get(key);
+      if (secret != null && !secret.isEmpty()) safe = safe.replace(secret, "[redacted]");
+    }
+    return safe;
+  }
+
+  /** Stores only bank parameters and system/signature IDs. Never PIN or product. */
+  static class Passport extends HBCIPassportPinTan implements AutoCloseable {
+    Path cache;
+
+    Passport(Path cache) throws Exception {
+      super(null, 0);
+      this.cache = cache;
+      setCheckCert(true);
+      setCountry("DE");
+      setBLZ(request.get("blz"));
+      setHost(request.get("url"));
+      setPort(443);
+      setFilterType("Base64");
+      setUserId(request.get("user_id"));
+      setCustomerId(request.getOrDefault("customer_id", request.get("user_id")));
+      setHBCIVersion("300");
+      setPIN(request.get("pin"));
+      setSysId("0");
+      setSigId(1L);
+      if (request.containsKey("tan_method")) setCurrentTANMethod(request.get("tan_method"));
+      if (Files.exists(cache)) {
+        Properties all = new Properties();
+        try (InputStream in = Files.newInputStream(cache)) {
+          all.load(in);
+        }
+        Properties bpd = new Properties(), upd = new Properties();
+        all.forEach(
+            (k, v) -> {
+              String s = (String) k;
+              if (s.startsWith("bpd.")) bpd.setProperty(s.substring(4), (String) v);
+              if (s.startsWith("upd.")) upd.setProperty(s.substring(4), (String) v);
+            });
+        if (!bpd.isEmpty()) setBPD(bpd);
+        if (!upd.isEmpty()) setUPD(upd);
+        setSysId(all.getProperty("sysid", "0"));
+        setSigId(Long.parseLong(all.getProperty("sigid", "1")));
+      }
+    }
+
+    public void saveChanges() {
+      if (cache == null) return;
+      try {
+        Files.createDirectories(cache.getParent());
+        Files.setPosixFilePermissions(
+            cache.getParent(), PosixFilePermissions.fromString("rwx------"));
+        Properties all = new Properties();
+        if (getBPD() != null)
+          getBPD().forEach((k, v) -> all.setProperty("bpd." + k, cacheValue(v)));
+        if (getUPD() != null)
+          getUPD().forEach((k, v) -> all.setProperty("upd." + k, cacheValue(v)));
+        all.setProperty("sysid", getSysId());
+        all.setProperty("sigid", getSigId().toString());
+        Path temp = Files.createTempFile(cache.getParent(), "cache-", ".tmp");
+        Files.setPosixFilePermissions(temp, PosixFilePermissions.fromString("rw-------"));
+        try (OutputStream out = Files.newOutputStream(temp)) {
+          all.store(out, null);
+        }
+        Files.move(
+            temp, cache, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+      } catch (Exception e) {
+        throw new IllegalStateException();
+      }
+    }
+  }
+
+  static List<Object> holdings(GVRWPDepotList result) {
+    List<Object> rows = new ArrayList<>();
+    for (var e : result.getEntries())
+      for (var g : e.getEntries()) {
+        rows.add(
+            obj(
+                "isin",
+                g.isin,
+                "wkn",
+                g.wkn,
+                "name",
+                g.name,
+                "quantity",
+                val(g.saldo),
+                "quantity_type",
+                g.saldo_type == GVRWPDepotList.Entry.SALDO_TYPE_STCK ? "units" : "nominal",
+                "price",
+                val(g.price),
+                "currency",
+                curr(g.price),
+                "price_type",
+                g.pricetype == GVRWPDepotList.Entry.Gattung.PRICE_TYPE_VALUE ? "money" : "percent",
+                "price_time",
+                stamp(g.timestamp_price),
+                "statement_time",
+                stamp(e.timestamp)));
+      }
+    if (result.rest != null && !result.rest.isBlank()) failures.add("unparsed_data");
+    return rows;
+  }
+
+  static List<Object> transactions(GVRWPDepotUms result) {
+    List<Object> rows = new ArrayList<>();
+    for (var e : result.getEntries())
+      for (var i : e.instruments)
+        for (var t : i.transactions) {
+          String kind = null;
+          boolean units = t.anzahl != null && t.anzahl.getType() == TypedValue.TYPE_STCK;
+          if (t.transaction_indicator
+                  == GVRWPDepotUms.Entry.FinancialInstrument.Transaction
+                      .INDICATOR_SETTLEMENT_CLEARING
+              && !t.storno
+              && units) {
+            if (t.richtung == 2)
+              kind = t.bezahlung == 1 ? "buy" : t.bezahlung == 2 ? "delivery_in" : null;
+            if (t.richtung == 1)
+              kind = t.bezahlung == 1 ? "sell" : t.bezahlung == 2 ? "delivery_out" : null;
+          }
+          // MT536's settlement amount includes costs; no invented execution price.
+          // Unknown income/corporate actions remain visible, never auto-booked.
+          rows.add(
+              obj(
+                  "isin",
+                  i.isin,
+                  "wkn",
+                  i.wkn,
+                  "name",
+                  i.name,
+                  "reference",
+                  t.kundenreferenz,
+                  "type",
+                  kind,
+                  "date",
+                  day(t.datum),
+                  "value_date",
+                  day(t.datum_valuta),
+                  "quantity",
+                  val(t.anzahl),
+                  "amount",
+                  val(t.betrag),
+                  "currency",
+                  curr(t.betrag),
+                  "reversal",
+                  t.storno,
+                  "text",
+                  t.freitext_details,
+                  "accrued_interest",
+                  val(t.stueckzinsen),
+                  "quantity_type",
+                  units ? "units" : "nominal",
+                  "indicator",
+                  t.transaction_indicator));
+        }
+    if (result.rest != null && !result.rest.isBlank()) failures.add("unparsed_data");
+    return rows;
+  }
+
+  static List<Object> cash(GVRKUms result) {
+    List<Object> rows = new ArrayList<>();
+    for (var t : result.getFlatData())
+      rows.add(
+          obj(
+              "date",
+              day(t.bdate),
+              "value_date",
+              day(t.valuta),
+              "amount",
+              val(t.value),
+              "currency",
+              curr(t.value),
+              "reference",
+              t.instref,
+              "reversal",
+              t.isStorno,
+              "text",
+              t.text,
+              "usage",
+              t.usage));
+    if (result.restMT940.length() > 0 || result.restMT942.length() > 0)
+      failures.add("unparsed_data");
+    return rows;
+  }
+
+  static Object fetch() throws Exception {
+    TimeZone.setDefault(TimeZone.getTimeZone("Europe/Berlin"));
+    if (!Set.of("accounts", "transactions", "holdings", "depot_transactions")
+        .contains(request.get("operation"))) throw new IllegalArgumentException();
+    Properties config = new Properties();
+    config.setProperty("client.product.name", request.get("product_id"));
+    config.setProperty("client.product.version", "0.2.0");
+    config.setProperty("log.loglevel.default", "0");
+    HBCIUtils.init(config, new Callback());
+    try (Passport p = new Passport(Path.of(request.get("cache")));
+        HBCIHandler h = new HBCIHandler("300", p)) {
+      Konto[] accounts = p.getAccounts();
+      List<Object> rows = new ArrayList<>();
+      String op = request.get("operation");
+      List<HBCIJob> jobs = new ArrayList<>();
+      if (op.equals("accounts")) {
+        for (Konto k : accounts) {
+          Map<String, Object> row = account(k);
+          rows.add(row);
+          if (h.isSupported("SaldoReq") && (k.iban != null || k.number != null)) {
+            // Depot accounts may not support balances. Advertised per-account GVs win.
+            if (k.allowedGVs != null && !k.allowedGVs.contains("HKSAL")) continue;
+            HBCIJob j = job(h, "SaldoReq", k);
+            j.addToQueue();
+            jobs.add(j);
+          }
+        }
+      } else {
+        Konto selected =
+            Arrays.stream(accounts)
+                .filter(k -> accountId(k).equals(request.get("account_id")))
+                .findFirst()
+                .orElseThrow();
+        String name =
+            switch (op) {
+              case "transactions" -> h.isSupported("KUmsAllCamt") ? "KUmsAllCamt" : "KUmsAll";
+              case "holdings" -> "WPDepotList";
+              case "depot_transactions" -> "WPDepotUms";
+              default -> throw new IllegalArgumentException();
+            };
+        HBCIJob j = job(h, name, selected);
+        if (!op.equals("holdings")) {
+          if (request.containsKey("start"))
+            j.setParam("startdate", java.sql.Date.valueOf(request.get("start")));
+          if (request.containsKey("end"))
+            j.setParam("enddate", java.sql.Date.valueOf(request.get("end")));
+        }
+        j.addToQueue();
+        jobs.add(j);
+      }
+      if (!jobs.isEmpty()) {
+        HBCIExecStatus status = h.execute();
+        for (var d : status.getDialogStatusList()) {
+          message(d.initStatus);
+          message(d.endStatus);
+          if (d.msgStatus != null) for (var m : d.msgStatus) message(m);
+          for (var e : d.getExceptions()) exception(e);
+        }
+        if (!status.isOK()) throw new IllegalStateException();
+        for (HBCIJob j : jobs) {
+          var r = j.getJobResult();
+          returns(r.getGlobStatus());
+          returns(r.getJobStatus());
+          if (!r.isOK()) throw new IllegalStateException();
+          if (r instanceof GVRWPDepotList x) rows = holdings(x);
+          if (r instanceof GVRWPDepotUms x) rows = transactions(x);
+          if (r instanceof GVRKUms x) rows = cash(x);
+          if (r instanceof GVRSaldoReq x)
+            for (var balance : x.getEntries())
+              for (Object row : rows) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> a = (Map<String, Object>) row;
+                if (accountId(balance.konto).equals(a.get("account_id"))) {
+                  a.put("balance", balance.ready == null ? null : val(balance.ready.value));
+                  a.put(
+                      "balance_currency", balance.ready == null ? null : curr(balance.ready.value));
+                  a.put(
+                      "balance_time",
+                      balance.ready == null ? null : stamp(balance.ready.timestamp));
+                }
+              }
+        }
+      }
+      return obj("status", "ok", "rows", rows, "warnings", new ArrayList<>(failures));
+    } finally {
+      HBCIUtils.done();
+    }
+  }
+
+  public static void main(String[] args) {
+    System.setOut(new PrintStream(OutputStream.nullOutputStream()));
+    System.setErr(new PrintStream(OutputStream.nullOutputStream()));
+    try {
+      request = new HashMap<>();
+      String line;
+      while ((line = INPUT.readLine()) != null && !line.isEmpty()) {
+        int sep = line.indexOf('=');
+        request.put(
+            line.substring(0, sep),
+            new String(
+                Base64.getDecoder().decode(line.substring(sep + 1)), StandardCharsets.UTF_8));
+      }
+      if (request.getOrDefault("product_id", "").isBlank()
+          || request.getOrDefault("pin", "").isBlank()) throw new IllegalStateException();
+      emit(fetch());
+    } catch (Throwable e) {
+      exception(e);
+      emit(obj("status", failure()));
+    }
+  }
+}

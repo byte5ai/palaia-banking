@@ -2,7 +2,8 @@
 
 Status, 2026-12-12: deliveries 1 (market data) and 2 (portfolio, supplied
 prices, watchlists) of section 10 are built and released in 0.1.0; delivery 3
-(bank access, section 8) is open. Not legal advice. **[checked]** means the
+(bank access, section 8) is implemented on main for 0.2.0, unreleased, pending
+a beta at several banks, legal review and the owner's release approval. Not legal advice. **[checked]** means the
 provider's terms or documentation were read on the date given, between
 2026-12-09 and 2026-12-11; **[unchecked]** means not yet verified against the
 source.
@@ -492,8 +493,8 @@ live).
     may no longer use FinTS for payment accounts. palaia is software the
     owner runs for their own accounts, not such a service offered to others
     (our reading, not legal advice).
-- **How the number gets into the official image** (decided 2026-12-11, not
-  built yet; how other projects handle it is listed below). The goal is the
+- **How the number gets into the official image** (decided 2026-12-11, built
+  with delivery 3; how other projects handle it is listed below). The goal is the
   same as for a closed-source product: nobody uses our number in a fork or
   their own build without breaking into the image, and we never hand it out
   openly. Forks and self-builds get their own number and enter it in the
@@ -586,12 +587,81 @@ least because it holds the owner's memory with sensitive content.
   - CI tests everything that is ours without a bank: the bridge, mapping
     into the portfolio (8 above), read-only by construction (no payment
     segment reachable), secrets kept out of logs, the approval flow; with
-    recorded, anonymised bank responses as fixtures;
+    entirely invented bank messages and responses as fixtures; no recorded
+    or anonymised bank/provider data is committed;
   - bank coverage comes from hbci4java's years of use, not from our tests;
   - before bank access is released, a beta with owners at different banks
     who run it against their own accounts and report through a diagnostic
     report the add-on writes without PIN, account numbers or names. Our own
     accounts are one data point, not the target.
+
+### 8.2 Decisions taken while building bank access (delivery 3)
+
+- **Multiple logins:** `bank_connections` is one secret JSON array (at most
+  16 entries) of `id`, `label`, `blz`, HTTPS `url`, `user_id` and optional
+  `customer_id`, `tan_method`, `tan_media`. `bank_pins` is a separate secret
+  JSON map from connection ID to PIN. `fints_product_id` is the secret
+  override. No credential, PIN, TAN, arbitrary job or URL tool argument.
+  `bank_tools` controls the entire group. Format and invented examples:
+  [banking.md](banking.md).
+- **Read-only runtime:** pinned Maven artifacts with SHA-256; a build-time
+  filter removes executable non-read jobs, outgoing non-allowlisted HK
+  segments, payment generators/PAIN classes and old protocol syntaxes.
+  Only FinTS 3.0 remains. Incoming bank-capability parameter definitions
+  remain parseable. A VoP type required by the common job's JVM verifier
+  stays, with its outgoing segment removed. The internal XML DTD stays
+  because hbci4java resolves definitions by ID. Tests inspect all outgoing
+  segments and attempt high- and low-level payment jobs even when the bank
+  advertises payments. LGPL notice, corresponding upstream source and
+  replacement/build instructions: `bank-bridge/NOTICE.md`.
+- **Transport and secrets:** one Java process per read; base64-framed private
+  stdin and JSON-lines stdout. No shell, inherited service secrets, library
+  logs, raw exceptions, SSL dumps or JVM diagnostics. PIN and registration
+  are memory-only in Java; no passport/PIN file. `/data/bank-cache` keeps
+  BPD/UPD and system/signature IDs, owner-only permissions; latest depot
+  snapshots use an appended migration in `portfolio.sqlite3`, scoped by
+  connection fingerprint/account/operation. Changing the login or endpoint
+  separates caches. No bank data is fetched before PIN and product checks.
+- **Approval:** decoupled/app approval only; `bank_continue` resumes the same
+  process/dialog, including login callbacks, and may pause repeatedly.
+  `owner_attention_required` tells the AI to notify the owner; minimum poll
+  intervals are respected. Two reads maximum, one per connection; 128 MiB
+  Java heap, 120-second read bound, ten-minute approval expiry. Typed/scan
+  TAN methods are explicitly unsupported in this AI-only flow; no interactive
+  fallback. Bank exemptions can still allow unattended reads. No automatic
+  retry after failed authentication/network access. Every-bank coverage is
+  a beta objective, not a claim established by CI.
+- **Mapping:** prefer CAMT to MT940 for cash; MT535 supplies holdings and
+  MT536 supplies depot transactions. Only dated monetary prices of unit
+  holdings with valid ISINs become bank-sourced supplied prices via the
+  existing portfolio service. Percent/nominal quotes or missing dates do
+  not become invented prices. Read-only at the bank; holdings and continuation
+  have MCP write hints because they can change supplied prices locally.
+- **Proposals:** `bank_sync_proposals` compares cached snapshots, reports
+  their times/completeness and never fetches or books implicitly. Quantity
+  differences concern reported instruments only; a missing position is never
+  zero. Explicit booking proposals use a reference hash scoped to connection,
+  account and the bank's reference; the original bank reference is also shown.
+  The existing portfolio external-reference/provisional rules enforce
+  idempotence. Ambiguous types/income/actions, reversals, nominal quantities,
+  missing/repeated references and accrued interest require classification.
+  MT536 settlement divided by units is visibly a net settlement price with
+  unseparated costs, offered for review rather than called an execution price.
+- **Diagnostics beyond 9.4:** `bank_diagnostics`, and the same report in each
+  result's metadata: versions, safe outcome/operation enums, registration-
+  present boolean, accepted/dropped row counts only. No names, bank/account
+  identifiers, IBANs, URLs, credentials, product number, texts or raw dumps.
+  Bank text is marked untrusted in every bank envelope. First-call PIN note
+  is per process and is given even on a settings error.
+- **Official image:** `release.yml` builds under `environment: release`,
+  passes `FINTS_PRODUCT_ID` only as a BuildKit secret, and smoke-tests that
+  exact image before publication. The encoded binary package resource is
+  included in the wheel; CI/fork builds receive no resource/registration.
+  The two XOR halves are reversible, matching the documented visibility
+  limit. A new registration requires a new version, invalidating build
+  inputs; release and CI caches have separate scopes. No release/tag in
+  this delivery. Terms are drafted in `BANK-ACCESS-TERMS.md`, linked from
+  README; multi-bank beta, legal review and owner go remain release gates.
 
 ## 9. Architecture
 
@@ -678,9 +748,10 @@ service, without a live call; the unit rules from section 7 are covered there.
    Adapters in this delivery: all [checked] ones that meet the admission
    rules; the others once their terms are checked.
 2. **Portfolio, supplied prices and watchlists:** sections 6 and 7 complete.
-3. **Bank access:** section 8. Depends on the product registration, which is
-   filed at the start because of its lead time. Ships with terms of use in
-   the repo (8, "Terms of use").
+3. **Bank access:** section 8, implemented for 0.2.0 (unreleased), with
+   secret-only settings, a restricted hbci4java bridge, explicit portfolio
+   proposals, diagnostics, protected image injection and terms of use.
+   Release only after a beta at several banks, legal review and the owner's go.
 4. **Later:** price alerts, further services
    (Interactive Brokers, exchange files if cleared).
 

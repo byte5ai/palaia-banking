@@ -30,6 +30,7 @@ import urllib.request
 from pathlib import Path
 
 from palaia_finance.adapters import ALL_ADAPTERS
+from palaia_finance.bank.config import SECRET_SETTINGS
 from palaia_finance.server import PATH, PORT
 from palaia_finance.settings import PLAIN_SETTINGS
 
@@ -67,7 +68,7 @@ def problems_of(entry: dict) -> list[str]:
 
     properties = (entry.get("config_schema") or {}).get("properties") or {}
     offered = {name.upper(): prop for name, prop in properties.items()}
-    secrets = {c.env for cls in ALL_ADAPTERS.values() for c in cls.credentials}
+    secrets = {c.env for cls in ALL_ADAPTERS.values() for c in cls.credentials} | SECRET_SETTINGS
     read = secrets | set(PLAIN_SETTINGS)
     for env in sorted(set(offered) - read):
         problems.append(f"the setting {env.lower()} is offered, but the add-on never reads {env}")

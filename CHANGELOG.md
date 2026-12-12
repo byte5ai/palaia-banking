@@ -4,7 +4,24 @@ All notable changes to this add-on. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [SemVer](https://semver.org/).
 
-## [0.1.1] - unreleased
+## [0.2.0] - unreleased
+
+### Added
+
+- Read-only FinTS accounts, cash transactions, depot holdings and transactions
+  using a separate hbci4java 4.1.17 process, checksummed Maven jars, a JRE and
+  a runtime stripped of outgoing payment segments and executable payment jobs.
+- Multiple bank connections/PINs through palaia secret settings; app approval
+  continuation, safe beta diagnostics and a separate bank tool group.
+- Bank-sourced supplied prices and explicit reconciliation/booking proposals
+  with stable external references; fetching never silently books a transaction.
+- BuildKit-only product registration injection in the protected release
+  environment, encoded package storage and secret override; source/PR builds
+  contact no bank without their own registration.
+- Bank setup/mapping documentation, bank-access terms for legal review, LGPL
+  notices, real offline Java parser/read-only checks and both-architecture smoke.
+  Bank access is not released: beta at several banks, legal review and owner
+  approval remain prerequisites.
 
 ### Fixed
 

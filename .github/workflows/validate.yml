@@ -1,0 +1,56 @@
+name: validate code
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  validate:
+    name: tests, lint and catalog entry
+    # Public repo: GitHub-hosted runners are free.
+    runs-on: ubuntu-24.04
+    # Hang protection; a run takes under a minute.
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv (pinned)
+        run: python3 -m pip install --user uv==0.13.6
+
+      - name: Java bridge toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends openjdk-21-jdk-headless
+
+      - name: Install the locked dependencies
+        run: uv sync --frozen
+
+      - name: Lint
+        run: |
+          uv run --frozen ruff check . script/check-catalog-entry script/test-bank-bridge
+          uv run --frozen ruff format --check . script/check-catalog-entry script/test-bank-bridge
+
+      - name: Tests
+        run: |
+          export HOME=$(mktemp -d)
+          script/test-bank-bridge
+          uv run --frozen pytest -q
+
+      # catalog-entry.json is the entry palaia's add-on index carries; it
+      # must name this image, port and every setting the code reads.
+      - name: Catalog entry
+        run: uv run --frozen script/check-catalog-entry
+
+      # palaia's bundled index carries the entry of a release; it must be
+      # that release's catalog-entry.json, unchanged.
+      - name: Catalog entry in palaia main
+        run: uv run --frozen script/check-catalog-entry palaia-main
+

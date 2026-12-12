@@ -5,7 +5,7 @@ It brings market data (prices, history and indicators for stocks, ETFs,
 currencies and crypto, from market data services you activate yourself) and
 your portfolio and watchlists, kept in palaia, for every AI app connected to
 palaia. The tools are made for your AI: they answer with complete structured
-data, not with text for people. Read-only bank access follows; the plan is in
+data, not with text for people. Read-only FinTS bank access is implemented for the unreleased 0.2.0 beta; the plan is in
 [docs/plan.md](docs/plan.md).
 
 ## Market data tools
@@ -93,10 +93,29 @@ service that answered), `warnings` (each with a `code`, for example
 requires) and `error` (set instead of `data` when nothing could answer).
 Prices carry their currency and unit; London prices in pence say so.
 
+## Bank tools (FinTS beta, not released yet)
+
+| Tool | What it does |
+|---|---|
+| `bank_accounts` | Accounts and available balances for a configured bank |
+| `bank_transactions` | Cash bookings, by account and optional date range |
+| `bank_depot_holdings` | Depot positions; supplies dated bank prices locally, never overwrites holdings |
+| `bank_depot_transactions` | Depot bookings where offered, without booking into the portfolio |
+| `bank_continue` | Resume the same read after approval in the bank's app |
+| `bank_sync_proposals` | Quantity differences and explicit booking proposals with stable external references |
+| `bank_diagnostics` | Beta report with versions, safe status and counts; no bank/person/account identifiers or secrets |
+
+See [bank setup, approval and mapping limits](docs/banking.md) and the
+[bank-access terms of use](BANK-ACCESS-TERMS.md). Credentials and PIN belong
+only in palaia's secret settings; tools have no PIN/TAN argument. Bank texts
+are untrusted third-party content. Source/PR builds need their own secret
+`fints_product_id` and otherwise contact no bank. A bank-access release still
+requires a beta at several banks, legal review and the owner's go.
+
 ## Services and settings
 
 Settings besides the services: `market_data_tools`, `portfolio_tools` and
-`watchlist_tools` switch each tool group on or off; `supplied_price_max_age` (trading days,
+`watchlist_tools` and `bank_tools` switch each tool group on or off; `supplied_price_max_age` (trading days,
 default 3), `provisional_match_days` (default 10) and `jump_thresholds`
 (percent per instrument type, default `50, warrant 150, certificate 150`)
 tune the portfolio.

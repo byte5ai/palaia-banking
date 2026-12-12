@@ -16,6 +16,11 @@ import sys
 from mcp import Client
 
 READ_TOOLS = {
+    "bank_accounts",
+    "bank_transactions",
+    "bank_depot_transactions",
+    "bank_sync_proposals",
+    "bank_diagnostics",
     "coverage",
     "search_instrument",
     "quote",
@@ -32,6 +37,8 @@ READ_TOOLS = {
     "watchlist_list",
 }
 WRITE_TOOLS = {
+    "bank_depot_holdings",
+    "bank_continue",
     "portfolio_create",
     "portfolio_edit",
     "portfolio_delete",
@@ -85,6 +92,14 @@ async def basic(target, unknown: str | None = None) -> None:
             if not any(unknown in n for n in notes):
                 fail(f"the unknown service {unknown} is not reported: {cov['warnings']}")
             print(f"coverage: reports the unknown service {unknown}")
+
+        bank = (await client.call_tool("bank_accounts", {"bank_id": "example"})).structured_content
+        if "missing" not in (bank.get("error") or "").lower():
+            fail("bank read without stored connection/PIN did not stop")
+        diag = (await client.call_tool("bank_diagnostics", {})).structured_content
+        if diag["data"]["library"] != "hbci4java 4.1.17":
+            fail("bank diagnostic library/version")
+        print("bank tools: missing settings stop before bank contact; safe diagnostic report")
 
         fx = (
             await client.call_tool(

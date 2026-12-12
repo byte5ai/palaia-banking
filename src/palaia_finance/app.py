@@ -13,6 +13,7 @@ import httpx
 from . import indicators as ind
 from .adapters import ALL_ADAPTERS
 from .adapters.base import Adapter
+from .bank import BankService
 from .envelope import Envelope, Warning_
 from .models import (
     CryptoHistoryRequest,
@@ -50,6 +51,7 @@ class FinanceApp:
     portfolio: PortfolioService | None = None
     #: The watchlist tools; None when the owner switched the group off.
     watchlists: WatchlistService | None = None
+    bank: BankService | None = None
 
     # ------------------------------------------------------------------ tools
 
@@ -240,7 +242,9 @@ def build(
     # Watchlists keep their instruments in the portfolio's database, so
     # they need its service even with the portfolio tools switched off.
     groups = settings.tool_groups
-    portfolio = PortfolioService(settings, router) if {"portfolio", "watchlists"} & groups else None
+    portfolio = (
+        PortfolioService(settings, router) if {"portfolio", "watchlists", "bank"} & groups else None
+    )
     watchlists = (
         WatchlistService(portfolio) if portfolio is not None and "watchlists" in groups else None
     )
@@ -250,4 +254,7 @@ def build(
         adapters=adapters,
         portfolio=portfolio,
         watchlists=watchlists,
+        bank=BankService(settings, portfolio)
+        if portfolio is not None and "bank" in groups
+        else None,
     )

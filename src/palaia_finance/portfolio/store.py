@@ -15,6 +15,7 @@ a migration, it never edits an applied one.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -163,6 +164,17 @@ MIGRATIONS: tuple[str, ...] = (
         PRIMARY KEY (instrument_id, service)
     );
     """,
+    # 3: latest bank snapshots for explicit reconciliation proposals, never credentials.
+    """
+    CREATE TABLE bank_snapshots (
+        connection TEXT NOT NULL,
+        account_id TEXT NOT NULL,
+        operation TEXT NOT NULL,
+        data TEXT NOT NULL,
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (connection, account_id, operation)
+    );
+    """,
 )
 
 
@@ -255,6 +267,22 @@ class Store:
         return [dict(r) for r in self.conn.execute(sql, args).fetchall()]
 
     # ----------------------------------------------------------- portfolios
+
+    def bank_snapshot(self, connection: str, account_id: str, operation: str, data: dict) -> None:
+        self.conn.execute(
+            "INSERT INTO bank_snapshots VALUES (?, ?, ?, ?, ?) "
+            "ON CONFLICT(connection, account_id, operation) DO UPDATE SET "
+            "data = excluded.data, fetched_at = excluded.fetched_at",
+            (connection, account_id, operation, json.dumps(data), now_iso()),
+        )
+
+    def get_bank_snapshot(self, connection: str, account_id: str, operation: str) -> dict | None:
+        row = self._one(
+            "SELECT data, fetched_at FROM bank_snapshots "
+            "WHERE connection = ? AND account_id = ? AND operation = ?",
+            (connection, account_id, operation),
+        )
+        return {"data": json.loads(row["data"]), "fetched_at": row["fetched_at"]} if row else None
 
     def portfolios(self) -> list[dict[str, Any]]:
         return self._all("SELECT * FROM portfolios ORDER BY id")

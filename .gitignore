@@ -5,3 +5,5 @@ CLAUDE.md
 __pycache__/
 .pytest_cache/
 .ruff_cache/
+.scratch/
+src/palaia_finance/bank/product.bin
